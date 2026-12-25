@@ -11,13 +11,15 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-// economics.js imports db.js (for the settings table), which opens the database
-// at import time — so the path must be set before the dynamic import below.
+// db.js opens the database at import time — so the path must be set before the
+// dynamic imports below. The settings store is injected explicitly because
+// economics.js is pure JS (shared with the Android app's on-device backend).
 const dir = mkdtempSync(join(tmpdir(), 'mtg-econ-test-'));
 process.env.MTG_DB = join(dir, 'test.db');
 
 const econ = await import('../src/economics.js');
 const db = await import('../src/db.js');
+econ.configureSettingsStore({ getSetting: db.getSetting, setSetting: db.setSetting });
 
 // One settings row exists now (no per-user rows), so each test starts from the
 // defaults rather than inheriting the previous test's assumptions.

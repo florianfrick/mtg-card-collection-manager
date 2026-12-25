@@ -1,20 +1,61 @@
-# MTG Collection Manager
+<h1 align="center">MTG Collection Manager</h1>
+<p align="center">
+  <img src="build/icon.png" width="112" alt="MTG Collection Manager icon" />
+</p>
+<p align="center">
+  Scan a Magic: The Gathering card with your phone → identify the exact Scryfall printing → add it to your collection with its market price, grade and finish.<br/>
+  Runs as a standalone <strong>Android app</strong> (on-device OCR, no PC needed) or as a local <strong>web app / Docker container</strong>.
+</p>
 
-A local Magic: The Gathering collection tracker. Scan a card — live camera, an
-image upload, or a name search — and the exact Scryfall printing is identified
-via OCR and added to your SQLite collection with its current price.
+<p align="center">
+  <a href="https://github.com/florianfrick/mtg-card-collection-manager/releases/latest"><img alt="Download APK" src="https://img.shields.io/badge/Download-Android%20APK-c85a34?style=for-the-badge&logo=android&logoColor=white" /></a>
+</p>
+
+## Screenshots
+
+| Add cards | Collection | Card zoom | Sell plan |
+| --- | --- | --- | --- |
+| <img src="docs/screenshots/android-home.png" width="220" alt="Add cards screen" /> | <img src="docs/screenshots/android-collection.png" width="220" alt="Collection screen" /> | <img src="docs/screenshots/android-card-zoom.png" width="220" alt="Card zoom with price history" /> | <img src="docs/screenshots/android-sell-plan.png" width="220" alt="Sell plan screen" /> |
+
+## Download for Android
+
+Grab the latest `mtg-collection-manager-<version>.apk` from the
+[**Releases page**](https://github.com/florianfrick/mtg-card-collection-manager/releases/latest)
+and open it on your phone (allow installing from unknown sources once). Android 6.0+.
+
+- **Everything runs on the phone.** Card text is read by the bundled ML Kit OCR
+  model, matching/collection/economics run in the app's WebView, and the
+  collection is stored locally (IndexedDB). No account, no server to run on your PC.
+- **Scan right away:** live camera scanning (rear camera), photo upload, or name
+  search. An internet connection is needed for Scryfall lookups and prices — the
+  OCR models themselves are bundled and work offline.
+- **Exports** (TCGplayer inventory CSV, buylist order CSV, paste-a-list) are saved
+  to `Downloads/MTG Collection Manager/` on the phone.
+- The release APK is signed with a debug key unless you configure your own
+  signing key (see [Releasing](#releasing)); Android may show a Play Protect
+  warning for sideloaded apps.
 
 ## How it works
 
-1. An image goes to the PP-OCR sidecar (PaddleOCR, run locally via ONNX Runtime).
-2. The card name, set code, and collector number are parsed from the OCR text.
+1. An image goes to an OCR engine:
+   - **Android:** on-device ML Kit text recognition via the `MtgNative` Capacitor
+     plugin (`android/.../MtgNativePlugin.java`).
+   - **Web / Docker:** the PP-OCR sidecar (PaddleOCR, local via ONNX Runtime).
+2. The card name, set code, and collector number are parsed from the OCR text
+   (`src/matcher.js`).
 3. Scryfall resolves the exact printing; above a confidence threshold it is
-   auto-added, otherwise candidates are offered to pick from.
+   auto-added, otherwise candidates are offered to pick from (`src/identify.js`).
 4. Prices (USD/EUR) come from Scryfall, with a daily snapshot for history.
+
+Both platforms share the same JS logic (`src/matcher.js`, `src/identify.js`,
+`src/scryfall.js`, `src/economics.js`, `src/completion.js`). The web server keeps
+its SQLite database (`src/db.js`); the Android app ships a small on-device
+counterpart (`mobile/store.js` + `mobile/api.js`) that answers the same `/api/*`
+calls locally, so the three pages in `public/` are identical on both.
 
 Foil copies are marked by hand (a toggle at add time, or later from the
 collection); each finish is its own row with its own price. There are no
-accounts: the app serves one collection, the one in its database.
+accounts: the app serves one collection, the one on the device.
 
 Every copy also carries a **grade** (NM / LP / MP / HP / DMG), set when you add
 it and editable later. The sell plan page turns that into a plan: what each card
@@ -35,9 +76,82 @@ carries a number or two from the page it points at — the collection's size and
 market value, the sell plan's two piles — so the link says what is behind it
 before you click. The rail is sticky (a 272-card gallery scrolls a long way),
 and below 760px it stacks under the content while the header pills take over the
-navigation.
+navigation. (On the phone the layout is the stacked one.)
 
-## Setup
+## Android app
+
+The Android app is a Capacitor shell around the same `public/` pages:
+
+| Piece | Where |
+| --- | --- |
+| Web pages + styles + camera | `public/` |
+| Shared matching / Scryfall / economics logic | `src/matcher.js`, `src/identify.js`, `src/scryfall.js`, `src/economics.js`, `src/completion.js` |
+| On-device API (`/api/*` handlers, fetch bridge, price refresh) | `mobile/api.js`, `public/boot.js`, `mobile/native-boot.js` |
+| On-device collection storage (IndexedDB) | `mobile/store.js` |
+| Native OCR + downloads plugin (ML Kit, MediaStore) | `android/app/src/main/java/com/florianfrick/mtgmanager/MtgNativePlugin.java` |
+| Capacitor project | `android/`, `capacitor.config.json` |
+
+`npm run build:www` assembles `www/` (the pages plus the browser-safe `src/`
+modules and `mobile/` backend); `npx cap sync android` copies that into the
+Android project. In the WebView, `public/boot.js` intercepts `/api/*` fetches
+and routes them to `mobile/api.js`; the daily price snapshot runs on app start
+when the stored snapshot is stale. Exports use the native `saveDownload` method, which writes
+into `Downloads/MTG Collection Manager/`.
+
+The launcher icon and splash screens are generated by `npm run icon`
+(`scripts/make_icon.mjs` — no dependencies).
+
+### Build the APK locally
+
+Requirements: Node 22+, JDK 21, Android SDK with platform 35 and build-tools
+35.0.0 (`ANDROID_HOME` set).
+
+```powershell
+npm install
+npm run android:sync          # build www/ + copy into android/
+cd android
+.\gradlew.bat assembleRelease # -> app\build\outputs\apk\release\app-release.apk
+# or: .\gradlew.bat assembleDebug
+adb install -r app\build\outputs\apk\release\app-release.apk
+```
+
+On macOS/Linux use `./gradlew assembleRelease`. `npm run android:sync` also
+works from IDEs — just open `android/` in Android Studio after running it.
+
+## Releasing
+
+The [`Android` workflow](.github/workflows/android.yml) builds the release APK
+on every push/PR and uploads it as an artifact. Pushing a version tag publishes
+a GitHub Release with the APK attached:
+
+1. Bump the version in `package.json` **and** `android/app/build.gradle`
+   (`versionName`, and `versionCode` +1).
+2. Commit, then tag and push: `git tag v0.1.0 && git push --tags`.
+3. The workflow builds `mtg-collection-manager-<version>.apk` and creates the
+   release (with generated release notes).
+
+**Signing (optional but recommended for real releases).** Without secrets the
+release APK falls back to the debug signing key, which is fine for sideloading
+but cannot be updated over an install signed with a different key. To sign with
+your own key, create one and add four repository secrets
+(*Settings → Secrets and variables → Actions*):
+
+```powershell
+keytool -genkeypair -v -keystore release.jks -alias mtg -keyalg RSA -keysize 2048 -validity 10000
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("release.jks")) > release.jks.b64
+```
+
+| Secret | Value |
+| --- | --- |
+| `MTG_KEYSTORE_BASE64` | contents of `release.jks.b64` |
+| `MTG_KEYSTORE_PASSWORD` | keystore password |
+| `MTG_KEY_ALIAS` | `mtg` |
+| `MTG_KEY_PASSWORD` | key password |
+
+Keep `release.jks` and its passwords out of the repository (and back them up —
+losing the key means future updates need a new install).
+
+## Setup (web app)
 
 Requires Node.js >= 22 and a Python environment for the OCR sidecar (there is no
 fallback engine — detection cannot run without it).
@@ -50,13 +164,6 @@ tools\ppocr\venv\Scripts\python.exe -m pip install rapidocr onnxruntime
 
 npm start   # http://localhost:3000
 ```
-
-**Upgrading from a version with accounts.** Older databases carry a `user_id` on
-`collection` and `setting`, plus `user` and `session` tables. The first boot
-folds every account's rows into the one collection (quantities add, the earlier
-`added_at` wins) and drops those tables. Take a backup first — `npm run backup`
-— because the columns are gone afterwards: going back to an older build needs
-that backup, not just an older checkout.
 
 ## Docker
 
@@ -97,9 +204,10 @@ Notes that matter in a container:
   collection still works, only scanning does not.
 - `SIGTERM` closes the HTTP server, the database and the OCR child, so
   `docker stop` is clean. Give it the 15s in `stop_grace_period`.
-- Behind a reverse proxy, forward the original `Host` header (`proxy_set_header
-  Host $host` in nginx). Cross-origin writes are refused by comparing the
-  `Origin` host to `Host`, so a rewritten `Host` turns every save into a 403.
+- Behind a reverse proxy, forward the original `Host` header
+  (`proxy_set_header Host $host` in nginx). Cross-origin writes are refused by
+  comparing the `Origin` host to `Host`, so a rewritten `Host` turns every save
+  into a 403.
 - The image is a few hundred MB (ONNX Runtime, OpenCV, the OCR models), and the
   OCR models ship inside the `rapidocr` wheel — nothing is downloaded at
   runtime. Tests are not in the image; run `npm test` on the host.
@@ -108,7 +216,10 @@ Notes that matter in a container:
 
 | Command | Purpose |
 | --- | --- |
-| `npm start` | Run the web app |
+| `npm start` | Run the web app (`http://localhost:3000`) |
+| `npm run android:sync` | Build `www/` and sync it into the Capacitor Android project |
+| `npm run build:www` | Assemble `www/` (pages + shared modules + on-device backend) |
+| `npm run icon` | Regenerate the launcher icons and splash screens |
 | `npm test` | Unit tests (cue parser, storage contract, Scryfall wrapper, economics) — no server or Python needed |
 | `npm run smoke [-- image]` | API smoke test against a running server (uses the first image in `card scans/` by default) |
 | `npm run detect -- <image>` | Run detection on a single file from the CLI |
@@ -142,11 +253,12 @@ envelopes, the rest go in the box.
 Every figure is an estimate and the page says so. Commission and per-order fees
 are published rates; postage, the undercut, the buylist rate and the five grade
 multipliers are assumptions — all editable under **Assumptions** and stored per
-in the `setting` table.
+in the `setting` table (server) or the local store (Android).
 
 ### The files it produces
 
-`GET /api/economics/export?format=…&bucket=…`
+`GET /api/economics/export?format=…&bucket=…` (on Android, the buttons save the
+same files to `Downloads/MTG Collection Manager/`)
 
 | Format | Bucket | What it is |
 | --- | --- | --- |
@@ -176,7 +288,14 @@ measured against the same number printed on the card. The collection page shows
 one row per set; clicking a row filters the gallery to that set. Sets with no
 Scryfall data still report their owned count, just without a total.
 
-## Configuration
+## Price history
+
+Scryfall exposes only current prices, so the app records one snapshot per day
+after boot (server) or on app start when stale (Android). The collection page
+draws the total value per day once there are two days of snapshots; a card's
+zoom view charts its own series.
+
+## Configuration (web server)
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -189,15 +308,24 @@ Scryfall data still report their owned count, just without a total.
 | `MTG_SETS_RETRY_MS` | `300000` | How long to wait before retrying a failed Scryfall set list |
 | `MTG_BACKUP_DIR` | `data/backups` | Where `npm run backup` writes |
 
-See `tools/ppocr/setup.md` for OCR sidecar details.
+See `tools/ppocr/setup.md` for OCR sidecar details. The Android app needs no
+configuration — its collection lives in the app's private storage and is removed
+when the app is uninstalled.
 
 ## Layout
 
 ```
-src/            express app, storage, OCR pipeline, Scryfall client,
-                economics (what each route nets), grades, set completion
-public/         the two pages + shared.js (helpers) + camera.js (camera mode)
-scripts/        CLI: detect, mass upload, smoke, snapshot, backup, gc, OCR sidecar
+src/            express app, storage, OCR pipeline, Scryfall client, shared
+                matching/identify logic, economics (what each route nets),
+                grades, set completion
+public/         the three pages + shared.js (helpers) + camera.js + boot.js
+mobile/         Android on-device backend: local /api handlers, IndexedDB
+                store, native boot (camera permission, exports, price refresh)
+android/        Capacitor Android project (Gradle, ML Kit plugin, icons)
+scripts/        CLI: detect, mass upload, smoke, snapshot, backup, gc, OCR
+                sidecar, build_www, make_icon
 test/           node:test suites (matcher, db, scryfall, economics)
 card scans/     the sample corpus used by `npm run mass` and the smoke test
+docs/           screenshots used in this README
+build/          generated brand icon
 ```

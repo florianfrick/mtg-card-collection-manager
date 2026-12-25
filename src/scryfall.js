@@ -149,7 +149,10 @@ export async function printingsOf(name) {
 // sticky "no sets" would silently switch set-code validation off (quietly
 // worsening every later match) until someone restarted the server.
 
-const SETS_RETRY_MS = numOrNull(process.env.MTG_SETS_RETRY_MS) ?? 5 * 60_000; // after a failed attempt, wait this long before retrying
+// Guarded so the module also runs in the browser (the Android app's WebView
+// reuses this wrapper); `process` does not exist there.
+const env = typeof process !== 'undefined' && process.env ? process.env : {};
+const SETS_RETRY_MS = numOrNull(env.MTG_SETS_RETRY_MS) ?? 5 * 60_000; // after a failed attempt, wait this long before retrying
 
 let catalog = null; // Map<CODE, { code, name, cardCount, releasedAt, setType, icon }>
 let codes = null; // Set<CODE> — the cheap lookup the matcher wants

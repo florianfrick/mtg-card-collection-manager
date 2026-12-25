@@ -1,7 +1,7 @@
 {
   "name": "mtg-collection-manager",
   "version": "0.1.0",
-  "description": "Local MTG card-collection tracker: OCR a scan -> identify the exact Scryfall printing -> add to collection with price.",
+  "description": "MTG card-collection tracker: scan a card -> identify the exact Scryfall printing -> add to collection with price. Android app + local web app.",
   "type": "module",
   "private": true,
   "engines": {
@@ -15,10 +15,18 @@
     "snapshot": "node --disable-warning=ExperimentalWarning scripts/snapshot_prices.mjs",
     "gc": "node --disable-warning=ExperimentalWarning scripts/gc.mjs",
     "backup": "node --disable-warning=ExperimentalWarning scripts/backup.mjs",
-    "test": "node --disable-warning=ExperimentalWarning --test"
+    "test": "node --disable-warning=ExperimentalWarning --test",
+    "build:www": "node scripts/build_www.mjs",
+    "android:sync": "npm run build:www && cap sync android",
+    "icon": "node scripts/make_icon.mjs"
   },
   "dependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/core": "^7.6.11",
     "express": "^4.19.2",
     "jimp": "^1.6.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.6.11"
   }
 }

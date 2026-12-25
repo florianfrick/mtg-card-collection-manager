@@ -8,14 +8,19 @@ import {
   addEntry, listEntries, removeEntry, decrementEntry, incrementEntry, setEntryQuantity, setEntryFoil, setEntryCondition,
   priceHistory, portfolioHistory,
   closeDatabase, collectionSize, entryExists,
+  getSetting, setSetting,
 } from './db.js';
 import { numOrNull, sameOriginOnly } from './util.js';
 import { ppocrStatus, stopPpocr } from './ppocr.js';
 import { startDailySnapshots } from './prices.js';
 import { setCompletion } from './sets.js';
 import {
-  DEFAULT_SETTINGS, PLATFORMS, buylistCsv, insights, loadSettings, plan, plainList, saveSettings, tcgplayerCsv,
+  DEFAULT_SETTINGS, PLATFORMS, buylistCsv, configureSettingsStore, insights, loadSettings, plan, plainList, saveSettings, tcgplayerCsv,
 } from './economics.js';
+
+// The economics module is shared with the browser (Android app); point its
+// settings persistence at the server's SQLite-backed `setting` table.
+configureSettingsStore({ getSetting, setSetting });
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;

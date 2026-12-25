@@ -1,0 +1,12 @@
+{
+  "appId": "com.florianfrick.mtgmanager",
+  "appName": "MTG Collection Manager",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "adjustMarginsForEdgeToEdge": "force"
+  }
+}

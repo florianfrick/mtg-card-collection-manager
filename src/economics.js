@@ -21,7 +21,17 @@
 // number — and why the floor (`minNet`) exists: below it, the certain thing wins
 // no matter what the optimistic arithmetic says.
 import { CONDITION_CODES, CONDITIONS, DEFAULT_CONDITION, normalizeCondition, tcgConditionLabel } from './condition.js';
-import { getSetting, setSetting } from './db.js';
+
+// The settings table lives in src/db.js on the server (SQLite) and in the
+// Android app's on-device store. This module stays free of Node APIs so the
+// browser can run the same arithmetic; src/index.js injects `getSetting` /
+// `setSetting` at boot via configureSettingsStore().
+let settingsStore = null;
+
+/** Wire the settings persistence used by loadSettings()/saveSettings(). */
+export function configureSettingsStore(store) {
+  settingsStore = store;
+}
 
 const SETTING_KEY = 'economics';
 
@@ -116,7 +126,7 @@ export function resolveSettings(raw = {}) {
 
 /** The saved assumptions, or the defaults when none have been stored yet. */
 export function loadSettings() {
-  const stored = getSetting(SETTING_KEY, null);
+  const stored = settingsStore ? settingsStore.getSetting(SETTING_KEY, null) : null;
   try {
     return resolveSettings(stored ?? {});
   } catch {
@@ -145,7 +155,7 @@ export function saveSettings(patch = {}) {
     }
   }
   const resolved = resolveSettings(next);
-  setSetting(SETTING_KEY, resolved);
+  if (settingsStore) settingsStore.setSetting(SETTING_KEY, resolved);
   return resolved;
 }
 

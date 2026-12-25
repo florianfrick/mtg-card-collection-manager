@@ -12,62 +12,71 @@
   <header class="hero">
     <div class="hero-main">
       <h1 class="brand">MTG Collection Manager</h1>
-      <p class="lede">Add cards to your collection with the live camera, an image upload, or a name search.</p>
+      <p class="lede">Scan a card with the camera, search by name, or upload a photo.</p>
     </div>
   </header>
 
   <main class="layout">
-  <section id="scan">
-    <h2>Add cards to collection</h2>
-
-    <h3>By camera</h3>
-    <p class="aside">Hold one card at a time in front of the camera — each card is read, matched and added as you go.</p>
-    <div id="cammode">
-      <p>
-        <button id="cam-enable">🎥 Enable camera</button>
-        <button id="cam-start" disabled>▶ Start scanning</button>
-        <button id="cam-stop" disabled>⏸ Pause</button>
-      </p>
-      <p>
-        <label class="muted">Pace
-          <select id="cam-pace">
-            <option value="1000">1s refresh</option>
-            <option value="1500" selected>1.5s refresh</option>
-            <option value="3000">3s refresh</option>
-          </select>
-        </label>
-        <label class="foil-toggle"><input type="checkbox" id="camfoil" /> ✨ Foil cards</label>
-        <label class="cond-pick">Grade
-          <select id="camcondition">
-            <option value="NM" selected>NM</option>
-            <option value="LP">LP</option>
-            <option value="MP">MP</option>
-            <option value="HP">HP</option>
-            <option value="DMG">DMG</option>
-          </select>
-        </label>
-      </p>
-      <div id="cams">
-        <video id="video" playsinline muted hidden></video>
-        <span id="cropwrap"><img id="crop" alt="" hidden /><canvas id="cues" hidden></canvas></span>
+  <section id="scan" class="add-card">
+    <div class="add-head">
+      <h2>Add cards to collection</h2>
+      <div class="mode-tabs" role="tablist" aria-label="Add cards method">
+        <button type="button" class="mode-tab active" data-mode="camera" role="tab" aria-selected="true">📷 Camera</button>
+        <button type="button" class="mode-tab" data-mode="name" role="tab" aria-selected="false">By name</button>
+        <button type="button" class="mode-tab" data-mode="image" role="tab" aria-selected="false">By image</button>
       </div>
-      <p id="cam-status">Enable the camera, then press Start. Nothing is captured before that.</p>
-      <p id="cam-read" class="like-label"></p>
-      <p id="cam-quality" class="like-label"></p>
-      <div id="cam-current"></div>
-      <details id="cam-session" hidden>
-        <summary>This session (<span id="cam-count">0</span> cards)</summary>
-        <div id="cam-log"></div>
-      </details>
     </div>
 
-    <h3>By name</h3>
-    <input id="q" placeholder="e.g. Lightning Bolt" size="30" />
-    <button id="search">Search</button>
-    <button id="clear" disabled>Clear</button>
-    <p>
-      <label class="foil-toggle"><input type="checkbox" id="searchfoil" /> ✨ Add as foil</label>
-      <label class="cond-pick">Grade
+    <!-- ---- Camera ---------------------------------------------------------- -->
+    <div class="mode-panel" id="mode-camera" data-panel="camera" role="tabpanel">
+      <div id="cammode">
+        <div id="cams">
+          <div class="cam-stage">
+            <video id="video" playsinline muted hidden></video>
+            <div id="cam-placeholder" class="cam-placeholder">
+              <div class="cam-ico" aria-hidden="true">📷</div>
+              <p>Point the camera at one card</p>
+              <span>Each card is read and added automatically.</span>
+            </div>
+            <span id="cropwrap" hidden><img id="crop" alt="" hidden /><canvas id="cues" hidden></canvas></span>
+          </div>
+        </div>
+        <p id="cam-status">Tap “Start scanning” to open the camera.</p>
+        <div class="cam-controls">
+          <button id="cam-toggle" type="button">📷 Start scanning</button>
+          <button id="cam-stop" type="button" hidden>Stop</button>
+        </div>
+        <div class="cam-options">
+          <label class="foil-toggle"><input type="checkbox" id="camfoil" /> ✨ Foil cards</label>
+          <label class="cond-pick">Grade
+            <select id="camcondition">
+              <option value="NM" selected>NM</option>
+              <option value="LP">LP</option>
+              <option value="MP">MP</option>
+              <option value="HP">HP</option>
+              <option value="DMG">DMG</option>
+            </select>
+          </label>
+        </div>
+        <p id="cam-read" class="like-label" hidden></p>
+        <p id="cam-quality" class="like-label"></p>
+        <div id="cam-current"></div>
+        <details id="cam-session" hidden>
+          <summary>This session (<span id="cam-count">0</span> cards)</summary>
+          <div id="cam-log"></div>
+        </details>
+      </div>
+    </div>
+
+    <!-- ---- By name --------------------------------------------------------- -->
+    <div class="mode-panel" id="mode-name" data-panel="name" role="tabpanel" hidden>
+      <div class="searchrow">
+        <input id="q" type="search" placeholder="Search a card name, e.g. Lightning Bolt" autocomplete="off" enterkeyhint="search" />
+        <button id="search" type="button">Search</button>
+        <button id="clear" type="button" disabled>Clear</button>
+      </div>
+      <div class="opt-row">
+        <span class="opt-label">Grade</span>
         <select id="searchcondition">
           <option value="NM" selected>NM</option>
           <option value="LP">LP</option>
@@ -75,17 +84,16 @@
           <option value="HP">HP</option>
           <option value="DMG">DMG</option>
         </select>
-      </label>
-    </p>
-    <div id="searchres"></div>
+        <span class="hint">Pick a printing below — add it normal or foil.</span>
+      </div>
+      <div id="searchres"></div>
+    </div>
 
-    <h3>By image</h3>
-    <input type="file" id="file" accept="image/*" />
-    <span id="imgwrap"><img id="preview" alt="" hidden /><canvas id="ocrlayer" hidden></canvas><div id="tip" hidden></div></span>
-    <p id="quality" class="like-label" hidden></p>
-    <p>
-      <label class="foil-toggle"><input type="checkbox" id="foil" /> ✨ Add as foil</label>
-      <label class="cond-pick">Grade
+    <!-- ---- By image -------------------------------------------------------- -->
+    <div class="mode-panel" id="mode-image" data-panel="image" role="tabpanel" hidden>
+      <input type="file" id="file" accept="image/*" />
+      <div class="opt-row">
+        <span class="opt-label">Grade</span>
         <select id="condition">
           <option value="NM" selected>NM</option>
           <option value="LP">LP</option>
@@ -93,20 +101,27 @@
           <option value="HP">HP</option>
           <option value="DMG">DMG</option>
         </select>
-      </label>
-    </p>
-    <p><button id="detect" disabled>Process Image</button></p>
+        <span class="hint">Choose a photo of one card, then process it.</span>
+      </div>
+      <div class="img-actions">
+        <button id="detect" type="button" disabled>Process image</button>
+        <button id="clearimg" type="button" disabled>Clear</button>
+      </div>
+      <div class="preview-center">
+        <span id="imgwrap"><img id="preview" alt="" hidden /><canvas id="ocrlayer" hidden></canvas><div id="tip" hidden></div></span>
+      </div>
+      <p id="quality" class="like-label" hidden></p>
+      <div id="ocrread" hidden></div>
 
-    <div id="ocrread" hidden></div>
+      <div id="autoresult" hidden>
+        <h3>Added to your collection</h3>
+        <div id="autoadded"></div>
+      </div>
 
-    <div id="autoresult" hidden>
-      <h3>Added to your collection</h3>
-      <div id="autoadded"></div>
-    </div>
-
-    <div id="candresult" hidden>
-      <h3>Detected candidates</h3>
-      <div id="candidates"></div>
+      <div id="candresult" hidden>
+        <h3>Detected candidates</h3>
+        <div id="candidates"></div>
+      </div>
     </div>
   </section>
 
@@ -125,8 +140,10 @@
   </aside>
   </main>
 
+  <script type="module" src="/boot.js"></script>
   <script type="module">
     import { $, api, escapeHtml } from '/shared.js';
+    import { enhanceSelect } from '/dropdown.js';
     import { createCamera } from '/camera.js';
     import { mountSellTeaser } from '/rail.js';
 
@@ -141,6 +158,29 @@
       'Detect a card and the most likely printing is added to your collection automatically. '
       + 'If the guess is wrong, pick another printing from the candidate list below, or manage '
       + 'copies in the collection gallery.';
+
+    // ---- Mode tabs + grade dropdowns ----------------------------------------
+    const modeTabs = [...document.querySelectorAll('.mode-tab')];
+    function setMode(mode) {
+      for (const tab of modeTabs) {
+        const on = tab.dataset.mode === mode;
+        tab.classList.toggle('active', on);
+        tab.setAttribute('aria-selected', on ? 'true' : 'false');
+      }
+      for (const panel of document.querySelectorAll('.mode-panel')) {
+        panel.hidden = panel.dataset.panel !== mode;
+      }
+      try { sessionStorage.setItem('mtg-add-mode', mode); } catch { /* private mode */ }
+    }
+    for (const tab of modeTabs) tab.addEventListener('click', () => setMode(tab.dataset.mode));
+    {
+      let saved = null;
+      try { saved = sessionStorage.getItem('mtg-add-mode'); } catch { /* private mode */ }
+      setMode(['camera', 'name', 'image'].includes(saved) ? saved : 'camera');
+    }
+    enhanceSelect($('#camcondition'));
+    enhanceSelect($('#searchcondition'));
+    enhanceSelect($('#condition'));
 
     function fileToDataUrl(file) {
       return new Promise((res, rej) => {
@@ -163,6 +203,7 @@
       img.src = currentImage;
       img.hidden = false;
       $('#detect').disabled = false;
+      $('#clearimg').disabled = false;
       $('#quality').hidden = true;
       $('#candidates').innerHTML = '';
       // These sections exist only after Detect & add has run on this image.
@@ -178,17 +219,42 @@
       renderOcrRead();
     });
 
+    /** Reset the By-image flow: preview, results and file picker. */
+    function clearImageFlow() {
+      currentImage = null;
+      $('#file').value = '';
+      const img = $('#preview');
+      img.onload = null;
+      img.removeAttribute('src');
+      img.hidden = true;
+      img.alt = '';
+      $('#detect').disabled = true;
+      $('#clearimg').disabled = true;
+      $('#quality').hidden = true;
+      $('#candidates').innerHTML = '';
+      $('#autoresult').hidden = true;
+      $('#candresult').hidden = true;
+      lastAuto = null;
+      autoEntry = null;
+      lastIdentified = null;
+      renderAuto();
+      clearOverlay();
+      renderOcrRead();
+    }
+    $('#clearimg').addEventListener('click', clearImageFlow);
+
     $('#detect').addEventListener('click', async () => {
       try {
         // autoAdd: the server stores the most likely printing in the same round
         // trip and reports exactly what it added (or why it added nothing).
-        // foil: the manual toggle above — the copy lands as foil when checked.
+        // Foil is chosen per candidate below ("Add to collection" vs "Add foil
+        // to collection"), so an automatic add is always the plain printing.
         const r = await api('/api/detect', {
           method: 'POST',
           body: JSON.stringify({
             image: currentImage,
             autoAdd: true,
-            foil: $('#foil').checked,
+            foil: false,
             condition: $('#condition').value,
           }),
         });
@@ -228,11 +294,14 @@
       if (!q) return;
       try {
         const r = await api('/api/printings?name=' + encodeURIComponent(q));
-        renderCandidates('#searchres', r.printings);
+        renderCandidates('#searchres', r.printings, { flow: 'search' });
         $('#clear').disabled = false;
       } catch (err) {
         alert('Search failed: ' + err.message);
       }
+    });
+    $('#q').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); $('#search').click(); }
     });
 
     $('#clear').addEventListener('click', () => {
@@ -297,7 +366,9 @@
       const bits = [];
       if (e.ms != null) bits.push(`${Math.round(e.ms)} ms`);
       if (e.words) bits.push(`${e.words.length} filtered words`);
-      return `<div class="ocr"><h4>Cues read (via PaddleOCR) <span class="meta">${escapeHtml(bits.join(' · '))}</span></h4>`
+      // The server uses PaddleOCR (PP-OCR); the Android app uses on-device ML Kit.
+      const engine = globalThis.__OCR_ENGINE_NAME || 'PaddleOCR';
+      return `<div class="ocr"><h4>Cues read (via ${escapeHtml(engine)}) <span class="meta">${escapeHtml(bits.join(' · '))}</span></h4>`
         + (lines.length ? lines.map((l) => `<div class="meta">${escapeHtml(l)}</div>`).join('') : `<div class="meta">none</div>`) + `</div>`;
     }
 
@@ -472,28 +543,29 @@
       if (lastDetect) renderCandidates('#candidates', lastDetect.candidates, { flow: 'scan' });
     }
 
-    async function addCandidate(card, source = 'manual') {
+    /**
+     * Add a candidate by hand. `source` picks the section's grade control:
+     * 'search' (By name) or 'image' (By image). Foil is decided by which button
+     * the user pressed, not a checkbox.
+     */
+    async function addCandidate(card, source = 'search', { foil = false } = {}) {
       try {
-        // Each flow has its own foil and grade controls: the scan section's for
-        // scan picks, the search section's for name-search adds.
-        const foil = source === 'scan' ? $('#foil').checked : $('#searchfoil').checked;
-        const condition = source === 'scan' ? $('#condition').value : $('#searchcondition').value;
+        const condition = source === 'search' ? $('#searchcondition').value : $('#condition').value;
         const res = await api('/api/collection', { method: 'POST', body: JSON.stringify({ ...card, foil, condition }) });
-        if (source === 'scan') setAdded(card, res, 'manual'); // confirmed by hand
-        else loadCollection();
+        if (source === 'image') setAdded(card, res, 'manual'); // confirmed by hand
+        else loadCollection().catch((e) => console.error(e));
       } catch (err) {
         alert('Add failed: ' + err.message);
       }
     }
 
-    /** Swap the card the scan added for the printing the user picked. */
-    async function replaceWith(card) {
+    /** Swap the printing the scan added for the one the user picked. */
+    async function replaceWith(card, { foil = false } = {}) {
       const prev = autoEntry;
       try {
-        // The scan section's foil and grade controls govern the replacement too.
         const res = await api('/api/collection', {
           method: 'POST',
-          body: JSON.stringify({ ...card, foil: $('#foil').checked, condition: $('#condition').value }),
+          body: JSON.stringify({ ...card, foil, condition: $('#condition').value }),
         });
         if (prev?.id) await api('/api/collection/' + prev.id, { method: 'DELETE' });
         setAdded(card, res, 'manual');
@@ -505,8 +577,10 @@
     }
 
     // ---- Candidate list ------------------------------------------------------
+    // Manual adds always offer two explicit actions — normal or foil — with the
+    // section's grade applied; no separate "add as foil" checkbox to forget.
 
-    function renderCandidates(sel, list, { flow = 'manual' } = {}) {
+    function renderCandidates(sel, list, { flow = 'search' } = {}) {
       const box = $(sel);
       box.innerHTML = '';
       // One scan = one card: while a printing from this scan sits in the
@@ -517,19 +591,33 @@
         // (manual "add by name" results don't).
         const bestGuess = i === 0 && c.likelihood != null;
         const inCollection = swap && c.scryfall_id === autoEntry.scryfall_id;
+        const actions = [];
+        if (flow === 'search') {
+          actions.push({ label: 'Add to collection', onClick: (card) => addCandidate(card, 'search', { foil: false }) });
+          actions.push({ label: '✨ Add foil to collection', cls: 'add foil-btn', onClick: (card) => addCandidate(card, 'search', { foil: true }) });
+        } else if (swap) {
+          if (!inCollection) {
+            actions.push({ label: 'Use this instead', onClick: (card) => replaceWith(card, { foil: false }) });
+          }
+          actions.push({
+            label: inCollection ? '✨ Add foil copy' : '✨ Use foil instead',
+            cls: 'add foil-btn',
+            onClick: (card) => (inCollection ? addCandidate(card, 'image', { foil: true }) : replaceWith(card, { foil: true })),
+          });
+        } else {
+          actions.push({ label: 'Add to collection', onClick: (card) => addCandidate(card, 'image', { foil: false }) });
+          actions.push({ label: '✨ Add foil to collection', cls: 'add foil-btn', onClick: (card) => addCandidate(card, 'image', { foil: true }) });
+        }
         box.appendChild(candidateEl(c, {
           bestGuess,
           badge: inCollection ? '✓ in your collection' : null,
-          action: inCollection ? null : {
-            label: swap ? 'Use this instead' : 'Add to collection',
-            onClick: (card) => (swap ? replaceWith(card) : addCandidate(card, flow)),
-          },
+          actions,
         }));
       });
-      if (!list || !list.length) box.innerHTML = '<p><em>No candidates.</em></p>';
+      if (!list || !list.length) box.innerHTML = '<p class="like-label">No printings found.</p>';
     }
 
-    function candidateEl(c, { bestGuess = false, badge = null, action = null } = {}) {
+    function candidateEl(c, { bestGuess = false, badge = null, actions = [] } = {}) {
       const d = document.createElement('div');
       d.className = 'candidate' + (bestGuess ? ' top' : '');
       const img = c.image_url ? `<img class="thumb" src="${escapeHtml(c.image_url)}" alt="" />` : '';
@@ -538,16 +626,19 @@
         `<div class="like" title="Relative likelihood from the OCR cues (set/number agreement + name legibility) — not a calibrated probability.">` +
         `<i style="width:${pct}%"></i></div>` +
         `<div class="like-label">${pct}% likely</div>`;
-      // Foil prices ride along so the "Add as foil" toggle below is priced honestly.
+      // Foil prices ride along so the foil button is priced honestly.
       const foilPrice = c.prices?.usd_foil != null ? ` · foil USD ${escapeHtml(c.prices.usd_foil)}` : '';
       d.innerHTML =
         img +
-        `<div><strong>${escapeHtml(c.name)}</strong><br/>` +
-        `${escapeHtml(c.set_name)} #${escapeHtml(c.collector_number)}<br/>` +
-        `USD ${escapeHtml(c.prices?.usd ?? '—')}${foilPrice}${c.prices?.eur ? ` · EUR ${escapeHtml(c.prices.eur)}` : ''}${like}</div>` +
+        `<div class="cand-info"><strong>${escapeHtml(c.name)}</strong>` +
+        `<span class="cand-sub">${escapeHtml(c.set_name)} #${escapeHtml(c.collector_number)}</span>` +
+        `<span class="cand-sub">USD ${escapeHtml(c.prices?.usd ?? '—')}${foilPrice}${c.prices?.eur ? ` · EUR ${escapeHtml(c.prices.eur)}` : ''}</span>${like}` +
         (badge ? `<p><span class="badge">${escapeHtml(badge)}</span></p>` : '') +
-        (action ? `<p><button class="add">${escapeHtml(action.label)}</button></p>` : '');
-      if (action) d.querySelector('.add').addEventListener('click', () => action.onClick(c));
+        `</div>` +
+        (actions.length
+          ? `<p class="cand-actions">${actions.map((a, i) => `<button type="button" class="${a.cls || 'add'}" data-i="${i}">${escapeHtml(a.label)}</button>`).join('')}</p>`
+          : '');
+      actions.forEach((a, i) => d.querySelector(`button[data-i="${i}"]`)?.addEventListener('click', () => a.onClick(c)));
       return d;
     }
 

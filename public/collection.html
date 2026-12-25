@@ -9,46 +9,14 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <header class="hero">
-    <div class="hero-main">
-      <h1 class="brand">MTG Collection Manager <span class="sub">my collection</span></h1>
-      <p class="lede">View your collection, and explore prices.</p>
-      <p class="aside">
-        <a class="cta" href="/sell.html">Sell plan →</a>
-        <a class="cta" href="/">← Home</a>
-      </p>
-    </div>
+  <header class="topbar">
+    <a class="topbar-back" id="back" href="/" aria-label="Back">←</a>
+    <h1 class="topbar-title">Collection</h1>
+    <span class="topbar-brand">MTG Collection Manager</span>
   </header>
 
   <main class="layout">
     <div class="col-main">
-      <section id="controls">
-        <div class="controls">
-          <label>Set
-            <select id="fset"><option value="">All sets</option></select>
-          </label>
-          <label>Sort
-            <select id="fsort">
-              <option value="name">Name (A–Z)</option>
-              <option value="price-desc" selected>Price (high → low)</option>
-              <option value="price-asc">Price (low → high)</option>
-              <option value="added">Recently added</option>
-            </select>
-          </label>
-          <label>Finish
-            <select id="ffinish">
-              <option value="">All</option>
-              <option value="foil">Foil</option>
-              <option value="nonfoil">Non-foil</option>
-            </select>
-          </label>
-          <label>Search
-            <input id="fq" type="search" placeholder="card name" autocomplete="off" />
-          </label>
-          <span class="stat" id="stat"></span>
-        </div>
-      </section>
-
       <section id="value-wrap" hidden>
         <h3>Collection value over time</h3>
         <div id="portfolio"><p class="like-label">Loading price history…</p></div>
@@ -59,19 +27,42 @@
         <div id="sets" class="setlist"></div>
       </section>
 
+      <section id="controls" class="filter-card">
+        <div class="searchbar">
+          <input id="fq" type="search" placeholder="Search cards by name" autocomplete="off" aria-label="Search cards" />
+        </div>
+        <div class="controls">
+          <label class="ctl-set"><span>Set</span>
+            <select id="fset"><option value="">All sets</option></select>
+          </label>
+          <label><span>Sort</span>
+            <select id="fsort">
+              <option value="name">Name (A–Z)</option>
+              <option value="price-desc" selected>Price (high → low)</option>
+              <option value="price-asc">Price (low → high)</option>
+              <option value="added">Recently added</option>
+            </select>
+          </label>
+          <label><span>Finish</span>
+            <select id="ffinish">
+              <option value="">All</option>
+              <option value="foil">Foil</option>
+              <option value="nonfoil">Non-foil</option>
+            </select>
+          </label>
+          <span class="stat" id="stat"></span>
+        </div>
+      </section>
+
       <section id="grid-wrap">
-        <div id="grid"></div>
-        <p id="empty" class="like-label" hidden>No cards match these filters.</p>
+        <div id="grid-scroll">
+          <div id="grid"></div>
+          <p id="empty" class="like-label" hidden>No cards match these filters.</p>
+        </div>
       </section>
     </div>
 
     <aside class="rail">
-      <section id="add">
-        <h2>Add cards</h2>
-        <p>Scan with the camera, upload an image, or search by name.</p>
-        <p><a class="cta" href="/">Open the scanner →</a></p>
-      </section>
-
       <section id="sell-card">
         <h2>Sell plan</h2>
         <div id="sell-teaser"><p class="like-label">Working out the numbers…</p></div>
@@ -82,8 +73,10 @@
 
   <div id="lightbox" hidden></div>
 
+  <script type="module" src="/boot.js"></script>
   <script type="module">
-    import { $, escapeHtml } from '/shared.js';
+    import { $, escapeHtml, wireBack } from '/shared.js';
+    import { enhanceSelect } from '/dropdown.js';
     import { mountSellTeaser } from '/rail.js';
 
     // price is a REAL column or null; guard null before Number() (which gives 0).
@@ -279,6 +272,8 @@
         const sel = $('#fset');
         sel.value = set.code.toLowerCase();
         if (sel.value !== set.code.toLowerCase()) sel.value = ''; // not in the dropdown
+        sel._dd?.sync();
+        $('#grid-scroll').scrollTop = 0;
         render();
         $('#grid-wrap').scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
@@ -303,6 +298,7 @@
         sel.appendChild(o);
       }
       sel.value = seen.has(keep) ? keep : '';
+      sel._dd?.sync();
     }
 
     /** Apply the current filters, then sort. */
@@ -343,6 +339,7 @@
       grid.innerHTML = '';
       for (const c of list) grid.appendChild(tileEl(c));
       $('#empty').hidden = list.length > 0;
+      $('#empty').textContent = all.length ? 'No cards match these filters.' : 'Your collection is empty.';
 
       const copies = (c) => Math.max(1, Number(c.quantity ?? 1) || 1);
       const totalCopies = (rows) => rows.reduce((s, c) => s + copies(c), 0);
@@ -474,6 +471,7 @@
         `</div>`;
       lb.hidden = false;
       document.body.style.overflow = 'hidden';
+      enhanceSelect(lb.querySelector('.condsel'));
       lb.querySelector('.panel').addEventListener('click', (e) => e.stopPropagation());
       lb.querySelector('.close').addEventListener('click', closeLightbox);
       lb.querySelector('.dec').addEventListener('click', async () => {
@@ -615,10 +613,15 @@
     }
 
     // ---- wiring -------------------------------------------------------------
-    $('#fset').addEventListener('change', render);
-    $('#fsort').addEventListener('change', render);
-    $('#ffinish').addEventListener('change', render);
-    $('#fq').addEventListener('input', render);
+    wireBack($('#back'));
+    enhanceSelect($('#fset'));
+    enhanceSelect($('#fsort'));
+    enhanceSelect($('#ffinish'));
+    const resetScroll = () => { $('#grid-scroll').scrollTop = 0; };
+    $('#fset').addEventListener('change', () => { resetScroll(); render(); });
+    $('#fsort').addEventListener('change', () => { resetScroll(); render(); });
+    $('#ffinish').addEventListener('change', () => { resetScroll(); render(); });
+    $('#fq').addEventListener('input', () => { resetScroll(); render(); });
     $('#lightbox').addEventListener('click', closeLightbox); // click the backdrop
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLightbox(); });
 

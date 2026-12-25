@@ -2,6 +2,8 @@ node_modules/
 data/
 *.log
 .DS_Store
+# Capacitor web bundle assembled by scripts/build_www.mjs (npm run build:www).
+www/
 # Local assistant scratch (work logs, memory) — not part of the app.
 .workbuddy-ai/
 # Generated outputs: debug.mjs crop JPEGs (regenerate with scripts/debug.mjs)

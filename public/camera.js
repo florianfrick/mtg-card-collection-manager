@@ -27,14 +27,14 @@ const stamp = () => new Date().toLocaleTimeString();
  */
 export function createCamera({ onChange = () => {} } = {}) {
   const el = {
-    enable: $('#cam-enable'),
-    start: $('#cam-start'),
-    stop: $('#cam-stop'),
-    pace: $('#cam-pace'),
+    toggle: $('#cam-toggle'),
+    stopBtn: $('#cam-stop'),
     foil: $('#camfoil'),
     condition: $('#camcondition'),
     video: $('#video'),
+    placeholder: $('#cam-placeholder'),
     crop: $('#crop'),
+    cropwrap: $('#cropwrap'),
     cues: $('#cues'),
     status: $('#cam-status'),
     read: $('#cam-read'),
@@ -44,7 +44,7 @@ export function createCamera({ onChange = () => {} } = {}) {
     count: $('#cam-count'),
     log: $('#cam-log'),
   };
-  if (!el.enable) return null; // the markup is not on this page
+  if (!el.toggle) return null; // the markup is not on this page
 
   let stream = null;
   let running = false;
@@ -60,12 +60,26 @@ export function createCamera({ onChange = () => {} } = {}) {
 
   // ---- camera + scan loop ---------------------------------------------------
 
+  /** Sync the preview, placeholder and the single Start/Pause + Stop controls. */
+  function updateControls() {
+    el.toggle.textContent = !stream ? '📷 Start scanning' : running ? '⏸ Pause' : '▶ Resume';
+    el.stopBtn.hidden = !stream;
+    el.video.hidden = !stream;
+    el.placeholder.hidden = !!stream;
+    if (!stream) {
+      el.cropwrap.hidden = true;
+      el.cues.hidden = true;
+      el.crop.hidden = true;
+    }
+  }
+
   async function enableCamera() {
+    if (stream) return true;
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error('no camera API available — open http://localhost:3000 (https or localhost only)');
+        throw new Error('no camera API available on this device');
       }
-      // Permission is only asked here, never automatically: pressing this
+      // Permission is only asked here, never automatically: pressing the start
       // button is the "user permission" gate for the whole page. Resolution is
       // the single biggest lever on photo detection — `ideal` (not `exact`) so
       // a camera that cannot do this size still opens.
@@ -74,15 +88,14 @@ export function createCamera({ onChange = () => {} } = {}) {
         video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } },
       });
       el.video.srcObject = stream;
-      el.video.hidden = false;
       await el.video.play();
-      el.enable.disabled = true;
-      el.start.disabled = false;
-      const cam = stream.getVideoTracks()[0]?.getSettings?.() || {};
-      const size = cam.width && cam.height ? `${cam.width}x${cam.height}` : 'unknown size';
-      setStatus(`Camera on (${size}). Put a card under it and press Start scanning.`);
+      updateControls();
+      return true;
     } catch (e) {
+      stream = null;
       setStatus('⚠️ Could not use the camera: ' + e.message, 'warn');
+      updateControls();
+      return false;
     }
   }
 
@@ -99,15 +112,24 @@ export function createCamera({ onChange = () => {} } = {}) {
     return frameCanvas.toDataURL('image/jpeg', 0.85);
   }
 
-  const paceMs = () => Number(el.pace.value) || DEFAULT_PACE_MS;
+  const paceMs = () => DEFAULT_PACE_MS;
 
+  /**
+   * One tap starts everything: opens the camera (permission prompt the first
+   * time) and enters the scan loop. Pressing it again while running pauses.
+   */
   async function start() {
-    if (!stream || running) return;
+    if (running) return;
+    if (!stream) {
+      el.toggle.disabled = true;
+      const ok = await enableCamera();
+      el.toggle.disabled = false;
+      if (!ok) return;
+    }
     running = true;
     const mine = ++token;
-    el.start.disabled = true;
-    el.stop.disabled = false;
-    setStatus('Scanning — place one card at a time.');
+    updateControls();
+    setStatus('Scanning — hold one card in front of the camera.');
     while (running && mine === token) {
       const t0 = Date.now();
       try {
@@ -120,12 +142,17 @@ export function createCamera({ onChange = () => {} } = {}) {
     }
   }
 
-  function stop() {
+  /** Toggle button: start/resume when idle or paused, pause while scanning. */
+  function toggle() {
+    if (running) pause();
+    else start();
+  }
+
+  function pause() {
     running = false;
     token++;
-    el.start.disabled = !stream;
-    el.stop.disabled = true;
-    setStatus('Paused — the camera stays on.');
+    updateControls();
+    setStatus('Paused — camera stays on.');
   }
 
   async function scanOnce() {
@@ -164,8 +191,13 @@ export function createCamera({ onChange = () => {} } = {}) {
       : 'OCR read nothing legible yet.';
     showQuality(r.legibility);
 
-    if (!r.croppedImage) { el.crop.hidden = true; el.cues.hidden = true; return; }
+    // The Android app's OCR reads the whole frame (no server-side card crop),
+    // so its "crop" preview would just duplicate the live video: skip it there.
+    if (!r.croppedImage || globalThis.__HIDE_SCAN_PREVIEW) {
+      el.cropwrap.hidden = true; el.crop.hidden = true; el.cues.hidden = true; return;
+    }
     const same = el.crop.src === r.croppedImage;
+    el.cropwrap.hidden = false;
     el.crop.hidden = false;
     el.crop.onload = () => paintCues(r);
     el.crop.src = r.croppedImage;
@@ -343,7 +375,7 @@ export function createCamera({ onChange = () => {} } = {}) {
 
   function renderCurrent() {
     el.current.innerHTML = '';
-    if (!current) { el.current.innerHTML = '<p><em>Waiting for a card…</em></p>'; return; }
+    if (!current) return; // placeholder + status already say "waiting"
     if (current.kind === 'unsure') { renderUnsure(current); return; }
     el.current.appendChild(cardEl(current));
   }
@@ -627,26 +659,31 @@ export function createCamera({ onChange = () => {} } = {}) {
     setStatus('Re-reading this card…');
   }
 
-  /** Release the camera (and the browser's recording indicator). */
+  /**
+   * Stop scanning and release the camera (and its recording indicator).
+   * The session log stays so the cards added this session remain visible.
+   */
   function release() {
     running = false;
     token++;
     if (stream) stream.getTracks().forEach((t) => t.stop());
     stream = null;
     el.video.srcObject = null;
-    el.video.hidden = true;
-    el.enable.disabled = false;
-    el.start.disabled = true;
-    el.stop.disabled = true;
+    handledKey = '';
+    el.cropwrap.hidden = true;
+    el.cues.hidden = true;
+    el.crop.hidden = true;
+    updateControls();
+    setStatus('Camera is off.');
   }
 
   // ---- wiring ---------------------------------------------------------------
 
-  el.enable.addEventListener('click', enableCamera);
-  el.start.addEventListener('click', start);
-  el.stop.addEventListener('click', stop);
+  el.toggle.addEventListener('click', toggle);
+  el.stopBtn.addEventListener('click', release);
   window.addEventListener('beforeunload', release);
+  updateControls();
   render();
 
-  return { start, stop, release };
+  return { start, stop: pause, release };
 }

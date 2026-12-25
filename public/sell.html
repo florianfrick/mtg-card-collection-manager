@@ -9,15 +9,10 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <header class="hero">
-    <div class="hero-main">
-      <h1 class="brand">MTG Collection Manager <span class="sub">sell plan</span></h1>
-      <p class="lede">What the collection nets if you list it yourself versus dropping it in one box — and the files to act on it.</p>
-      <p class="aside">
-        <a class="cta" href="/collection.html">← Collection</a>
-        <a class="cta" href="/">Home</a>
-      </p>
-    </div>
+  <header class="topbar">
+    <a class="topbar-back" id="back" href="/" aria-label="Back">←</a>
+    <h1 class="topbar-title">Sell plan</h1>
+    <span class="topbar-brand">MTG Collection Manager</span>
   </header>
 
   <main class="layout">
@@ -58,12 +53,6 @@
     </div>
 
     <aside class="rail">
-      <section id="add">
-        <h2>Add cards</h2>
-        <p>Scan with the camera, upload an image, or search by name.</p>
-        <p><a class="cta" href="/">Open the scanner →</a></p>
-      </section>
-
       <section id="col-card">
         <h2>Collection</h2>
         <div id="col-teaser"><p class="like-label">Counting…</p></div>
@@ -72,9 +61,12 @@
     </aside>
   </main>
 
+  <script type="module" src="/boot.js"></script>
   <script type="module">
-    import { $, escapeHtml } from '/shared.js';
+    import { $, escapeHtml, wireBack } from '/shared.js';
     import { renderCollectionTeaser } from '/rail.js';
+
+    wireBack($('#back'));
 
     // The retail benchmark is already in the collection — Scryfall's price is the
     // TCGplayer market price — so this is arithmetic over rows the server already
