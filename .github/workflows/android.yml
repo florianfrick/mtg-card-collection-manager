@@ -79,6 +79,7 @@ jobs:
           MTG_KEY_PASSWORD: ${{ secrets.MTG_KEY_PASSWORD }}
         run: |
           cd android
+          chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
 
       - name: Name APK
