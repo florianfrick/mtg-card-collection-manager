@@ -2,6 +2,8 @@ import express from 'express';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { readFileSync } from 'node:fs';
+
 import { detectCard } from './detect.js';
 import { namedFuzzy, printingsOf } from './scryfall.js';
 import {
@@ -32,6 +34,13 @@ app.use(express.static(join(here, '..', 'public')));
 // Liveness/readiness for container orchestration. Cheap by design — one COUNT
 // over the collection, no writes. A missing OCR engine is reported but is not a
 // failure: the collection still works, only scanning does not.
+// The app version module (same shape as the build_www output, for the web
+// app): package.json is the single source of truth.
+app.get('/version.js', (req, res) => {
+  const pkg = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8'));
+  res.type('application/javascript').send(`export const APP_VERSION = ${JSON.stringify(pkg.version)};\n`);
+});
+
 app.get('/healthz', (req, res) => {
   try {
     collectionSize();

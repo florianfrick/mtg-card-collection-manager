@@ -5,7 +5,7 @@
 //
 // The Express app does not use www/; it serves public/ directly. Capacitor's
 // `cap sync android` copies www/ into the Android project's assets.
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -45,4 +45,9 @@ for (const file of mobileFiles) {
   cpSync(join(mobileDir, file), join(out, 'native', 'mobile', file));
 }
 
-console.log(`www/ built: ${shared.length} shared modules + ${mobileFiles.length} native modules`);
+// Write the app version module from package.json (the single source of truth).
+// Pages load it as /version.js for the corner version badge in boot.js.
+const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+writeFileSync(join(out, 'version.js'), `export const APP_VERSION = ${JSON.stringify(pkg.version)};\n`);
+
+console.log(`www/ built: ${shared.length} shared modules + ${mobileFiles.length} native modules (v${pkg.version})`);

@@ -47,7 +47,6 @@
           <button id="cam-stop" type="button" hidden>Stop</button>
         </div>
         <div class="cam-options">
-          <label class="foil-toggle"><input type="checkbox" id="camfoil" /> ✨ Foil cards</label>
           <label class="cond-pick">Grade
             <select id="camcondition">
               <option value="NM" selected>NM</option>
@@ -57,14 +56,11 @@
               <option value="DMG">DMG</option>
             </select>
           </label>
+          <button id="cam-reread" type="button" title="Read the card under the camera again">↻ Re-read</button>
         </div>
-        <p id="cam-read" class="like-label" hidden></p>
-        <p id="cam-quality" class="like-label"></p>
-        <div id="cam-current"></div>
-        <details id="cam-session" hidden>
-          <summary>This session (<span id="cam-count">0</span> cards)</summary>
-          <div id="cam-log"></div>
-        </details>
+        <!-- Session stack: newest first, fixed-height scroll area so the scanner
+             controls above never move while cards are added. -->
+        <div id="cam-stack" class="scan-stack"></div>
       </div>
     </div>
 
@@ -401,6 +397,8 @@
       const best = a.candidate ? `${a.candidate.name} (${Math.round((a.likelihood ?? 0) * 100)}% likely)` : '';
       const bar = Math.round((a.threshold ?? 0) * 100);
       switch (a.reason) {
+        case 'duplicate':
+          return `${a.candidate?.name ?? 'That card'} is already in your collection, so nothing was added again.`;
         case 'no-match':
           return 'No card matched this scan, so nothing was added. Pick a printing below or search by name.';
         case 'low-likelihood':

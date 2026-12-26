@@ -14,7 +14,6 @@ import {
 } from '../src/economics.js';
 import * as store from './store.js';
 
-const AUTO_ADD_MIN_LIKELIHOOD = 0.5;
 const MAX_OCR_DIM = 1920; // same frame cap as public/camera.js
 
 const json = (status, body) => ({ status, json: body });
@@ -40,15 +39,21 @@ function entryFromBody(b = {}) {
   };
 }
 
-/** Store the most likely candidate and report what happened (see index.js autoAdd). */
-function autoAdd(candidates, { foil = false, condition = undefined } = {}) {
+/**
+ * Store the most likely candidate and report what happened.
+ *
+ * The mobile scanner adds the best guess even when its per-printing likelihood
+ * is low (e.g. OCR read the title but not the tiny set/number line): the user
+ * fixes the version with the picker on the session card. A scan never adds a
+ * duplicate — if any copy of that printing is already in the collection (any
+ * finish or grade) the scan is a no-op and the UI keeps its current state.
+ */
+export function autoAdd(candidates, { foil = false, condition = undefined } = {}) {
   const candidate = candidates?.[0] ?? null;
-  if (!candidate) {
-    return { added: false, candidate: null, reason: 'no-match', threshold: AUTO_ADD_MIN_LIKELIHOOD };
-  }
+  if (!candidate) return { added: false, candidate: null, reason: 'no-match' };
   const likelihood = candidate.likelihood ?? 0;
-  if (likelihood < AUTO_ADD_MIN_LIKELIHOOD) {
-    return { added: false, candidate, likelihood, reason: 'low-likelihood', threshold: AUTO_ADD_MIN_LIKELIHOOD };
+  if (store.hasPrinting(candidate.scryfall_id)) {
+    return { added: false, candidate, likelihood, reason: 'duplicate' };
   }
   try {
     const { entry, newCopy, addedCopies } = store.addEntry(entryFromBody({ ...candidate, foil, condition }));
@@ -56,6 +61,20 @@ function autoAdd(candidates, { foil = false, condition = undefined } = {}) {
   } catch (e) {
     return { added: false, candidate, likelihood, reason: 'error', message: String(e?.message || e) };
   }
+}
+
+/**
+ * Visual printing check — placeholder.
+ *
+ * When OCR read the card name but not the set/number line, the top candidate is
+ * only a guess among that card's printings. This is where a local image check
+ * (e.g. comparing the card's art / collector-number crop against Scryfall's
+ * images) will re-rank, confirm or reject that guess before it is auto-added.
+ * Deferred: for now it returns the candidates unchanged, so the best guess is
+ * added and the session card's version picker lets the user correct it.
+ */
+async function visuallyCheckPrinting(candidates, _image, _context = {}) {
+  return candidates;
 }
 
 // ---- Image -> OCR words (ML Kit via the native plugin) ----------------------
@@ -112,6 +131,12 @@ async function runOcr(dataUrl) {
   };
 }
 
+/** Visual check (currently a pass-through) followed by the best-guess add. */
+async function autoAddForScan(candidates, image, opts) {
+  const ranked = await visuallyCheckPrinting(candidates, image, opts);
+  return autoAdd(ranked, opts);
+}
+
 async function handleDetect(body = {}) {
   const { jpeg, words, ms, ocrSize } = await runOcr(body.image);
   const sets = await knownSets();
@@ -132,13 +157,16 @@ async function handleDetect(body = {}) {
   const condition = typeof body.condition === 'string' ? body.condition : undefined;
   const autoAdded = body.autoAdd !== true ? null
     : id.unchanged ? { added: false, candidate: null, reason: 'same-card' }
-    : autoAdd(shortlist, { foil, condition });
+    : await autoAddForScan(shortlist, jpeg, { foil, condition });
   if (autoAdded?.added) await store.persist();
 
   return {
     text: id.text,
     parsed: id.parsed,
     candidates: shortlist,
+    // Every printing of the recognized card (for the version dropdown on the
+    // session card); `candidates` stays the shortlist for the older UIs.
+    versions: candidates,
     top: id.top,
     identified: id.identified,
     unchanged: id.unchanged,

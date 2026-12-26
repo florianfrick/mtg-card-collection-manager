@@ -3,6 +3,23 @@
 // installs a `/api/*` fetch bridge immediately and starts the on-device backend
 // in parallel; API calls wait for the backend to finish loading storage, so the
 // page's own module can run right away without racing it.
+
+// Corner version badge on every page. /version.js is generated from package.json
+// (scripts/build_www.mjs for the app, src/index.js for the web app); a missing
+// file just means no badge, never a broken page.
+function showVersionBadge(version) {
+  if (!version || document.getElementById('app-version')) return;
+  const el = document.createElement('div');
+  el.id = 'app-version';
+  el.className = 'app-version';
+  el.textContent = 'v' + version;
+  el.title = `MTG Collection Manager v${version}`;
+  document.body.appendChild(el);
+}
+import('/version.js')
+  .then((mod) => showVersionBadge(mod.APP_VERSION))
+  .catch(() => { /* version module unavailable: no badge */ });
+
 if (globalThis.Capacitor?.isNativePlatform?.()) {
   globalThis.__OCR_ENGINE_NAME = 'ML Kit';
   globalThis.__HIDE_SCAN_PREVIEW = true; // no card-crop preview on device (see camera.js)

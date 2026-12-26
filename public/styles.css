@@ -57,6 +57,25 @@ body {
   text-rendering: optimizeLegibility;
 }
 ::selection { background: #f6d3bd; }
+
+/* App version, fixed in the bottom-right corner of every page (boot.js). */
+.app-version {
+  position: fixed;
+  right: calc(8px + env(safe-area-inset-right, 0px));
+  bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  z-index: 90;
+  padding: 2px 7px;
+  font-size: 0.68rem;
+  font-weight: 650;
+  line-height: 1.4;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  user-select: none;
+}
 pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
 a {
   color: var(--accent-strong);
@@ -1296,9 +1315,15 @@ button.more {
   box-shadow: none;
 }
 #cues { position: absolute; left: 3px; top: 3px; }
+/* Fixed two-line status box: longer/shorter messages never move the controls
+   or the session stack below. */
 #cam-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 2.8em;
   margin: 0;
-  min-height: 1.4em;
+  overflow: hidden;
   font-size: 0.85rem;
   line-height: 1.4;
   color: var(--muted);
@@ -1349,6 +1374,141 @@ button.more {
 #cam-quality:empty { display: none; }
 #cam-current:empty { display: none; }
 #cam-session { margin: 0; }
+#cam-reread {
+  padding: 0.32em 0.7em;
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+  border-radius: 10px;
+}
+
+/* ---- Session stack (live cards added by the scanner) ----------------------- */
+.scan-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 520px;
+  height: clamp(220px, 42vh, 360px);
+  margin: 0 auto;
+  padding: 2px 4px 2px 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.scan-stack::-webkit-scrollbar { width: 6px; }
+.scan-stack::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 999px; }
+.scan-empty {
+  margin: 0;
+  padding: 18px 10px;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.45;
+  text-align: center;
+}
+.scan-item {
+  flex: 0 0 auto;
+  display: grid;
+  gap: 8px;
+  padding: 10px 11px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow-sm);
+}
+.scan-item.top { border-color: var(--accent); background: linear-gradient(180deg, #fff8f3, #ffffff); }
+.scan-item-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 3px 10px;
+}
+.scan-item-head img.thumb {
+  float: none;
+  width: 46px;
+  margin: 0;
+  border-radius: 6px;
+}
+.scan-item-info { min-width: 0; }
+.scan-item-info strong { display: block; font-size: 0.92rem; line-height: 1.25; overflow-wrap: anywhere; }
+.scan-item-info .cand-sub { display: block; font-size: 0.76rem; line-height: 1.3; color: var(--muted); }
+.scan-finishes { display: grid; gap: 4px; }
+.finish-row {
+  display: grid;
+  grid-template-columns: 52px auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+}
+.finish-name { font-size: 0.76rem; font-weight: 650; color: var(--ink-soft); white-space: nowrap; }
+.finish-row[data-finish="foil"] .finish-name { color: #7a5a08; }
+.finish-qty {
+  display: inline-grid;
+  grid-template-columns: 28px 32px 28px;
+  align-items: center;
+  overflow: hidden;
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+}
+.finish-qty .step {
+  height: 26px;
+  padding: 0;
+  font-size: 0.95rem;
+  line-height: 1;
+  color: var(--ink-soft);
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+.finish-qty .step:hover:not(:disabled) { color: var(--accent-strong); background: var(--accent-soft); }
+.finish-qty .qty {
+  display: block;
+  font-size: 0.84rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.finish-row.zero .finish-name,
+.finish-row.zero .qty,
+.finish-row.zero .finish-price { opacity: 0.5; }
+.finish-price {
+  justify-self: end;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.scan-item-actions { display: grid; gap: 6px; }
+.version-select {
+  width: 100%;
+  min-width: 0;
+  padding: 0.45em 0.6em;
+  font: inherit;
+  font-size: 0.8rem;
+  color: var(--ink);
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+}
+.version-select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+.scan-item-buttons { display: flex; gap: 6px; }
+.scan-item-buttons button {
+  padding: 0.42em 0.6em;
+  font-size: 0.78rem;
+  border-radius: 9px;
+  white-space: nowrap;
+}
+.scan-item-buttons .switch-finish { flex: 1 1 0%; }
+.scan-item-buttons .remove-btn { flex: 0 0 auto; color: var(--ink-soft); }
+.scan-item-buttons .remove-btn:hover { color: #a3321f; border-color: #e6b6ab; background: #fdf3f0; }
 
 /* ---- Collection page: filters + fixed scrollable gallery ------------------- */
 .filter-card { padding: 12px 14px; }

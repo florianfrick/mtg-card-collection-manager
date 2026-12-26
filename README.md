@@ -122,13 +122,24 @@ works from IDEs — just open `android/` in Android Studio after running it.
 
 The [`Android` workflow](.github/workflows/android.yml) builds the release APK
 on every push/PR and uploads it as an artifact. Pushing a version tag publishes
-a GitHub Release with the APK attached:
+a GitHub Release with the APK attached. `package.json` is the single source of
+truth for the version: the APK filename, the Android `versionName`
+(`MAJOR.MINOR.PATCH`) / `versionCode` (`MAJOR*10000 + MINOR*100 + PATCH`) and
+the in-app `v<version>` badge in the bottom-right corner all follow it.
 
-1. Bump the version in `package.json` **and** `android/app/build.gradle`
-   (`versionName`, and `versionCode` +1).
-2. Commit, then tag and push: `git tag v0.1.0 && git push --tags`.
-3. The workflow builds `mtg-collection-manager-<version>.apk` and creates the
-   release (with generated release notes).
+From a clean `main` branch (all changes committed):
+
+```powershell
+npm version patch                        # or: minor / major / an explicit 0.2.0
+git push origin main --follow-tags
+```
+
+`npm version` bumps `package.json` + `package-lock.json`, creates a commit and
+the annotated tag `v<version>`; `git push origin main --follow-tags` pushes both
+and triggers the workflow, which builds `mtg-collection-manager-<version>.apk`
+and creates the release with generated release notes. If you tag by hand, keep
+the tag equal to `v` + the `package.json` version:
+`git tag v0.2.0 && git push origin main v0.2.0`.
 
 **Signing (optional but recommended for real releases).** Without secrets the
 release APK falls back to the debug signing key, which is fine for sideloading

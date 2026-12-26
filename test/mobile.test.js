@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import * as store from '../mobile/store.js';
-import { handleApi } from '../mobile/api.js';
+import { handleApi, autoAdd } from '../mobile/api.js';
 import { configureSettingsStore, DEFAULT_SETTINGS } from '../src/economics.js';
 
 configureSettingsStore({ getSetting: store.getSetting, setSetting: store.setSetting });
@@ -143,6 +143,34 @@ test('set ownership groups distinct printings, copies and value per set', () => 
   assert.equal(woe.owned, 1);
   assert.equal(woe.copies, 1);
   assert.equal(woe.value, 3);
+});
+
+test('scanner auto-add takes the best guess even at low likelihood, and refuses duplicates', () => {
+  const guess = { ...card(), prices: { usd: 2.5, usd_foil: 9 }, likelihood: 0.04 };
+  const first = autoAdd([guess], { condition: 'NM' });
+  assert.equal(first.added, true);
+  assert.equal(first.newCopy, true);
+  assert.equal(first.entry.quantity, 1);
+  assert.equal(first.entry.foil, 0);
+  assert.equal(first.entry.price_usd, 2.5);
+  assert.equal(store.listEntries().length, 1);
+  assert.equal(store.hasPrinting('scry-1'), true);
+
+  // Same printing scanned again (any likelihood, finish or grade): refused, nothing changes.
+  const again = autoAdd([{ ...guess, likelihood: 0.9 }], { foil: true, condition: 'LP' });
+  assert.equal(again.added, false);
+  assert.equal(again.reason, 'duplicate');
+  assert.deepEqual(again.candidate.scryfall_id, 'scry-1');
+  assert.equal(store.listEntries().length, 1);
+  assert.equal(store.listEntries()[0].quantity, 1);
+
+  // A different printing is still added normally; no candidates is a no-match.
+  const other = autoAdd([{ ...card({ scryfall_id: 'scry-9', collector_number: '300' }), prices: { usd: 1 } }], {});
+  assert.equal(other.added, true);
+  assert.equal(store.listEntries().length, 2);
+  const none = autoAdd([], {});
+  assert.equal(none.added, false);
+  assert.equal(none.reason, 'no-match');
 });
 
 test('local API: collection CRUD, validation statuses, economics and exports', async () => {

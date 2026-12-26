@@ -1,25 +1,39 @@
-// Camera mode: hold one card at a time in front of the camera and each one is
-// added as you go. Mounted inside the add-card section of index.html (it used to
-// be a page of its own).
+// Camera mode: hold one card at a time in front of the camera and each new
+// card is read, added to the collection, and shown as a card in the session
+// stack below the scanner. The scanner controls above the stack never move:
+// the stack is a fixed-height scroll area, newest card on top.
 //
 // Rate limiting, most important first:
-//   1. the server skips every lookup while `ignoreCues` still matches the frame
+//   1. the backend skips every lookup while `ignoreCues` still matches the frame
 //      (a stationary card = one OCR pass, zero Scryfall requests),
 //   2. Scryfall lookups are memoized per process (src/scryfall.js),
 //   3. frames are sequential, so a slow OCR pass can never stack requests,
 //   4. the pace is slow enough for someone swapping cards by hand.
-import { $, api, escapeHtml, pct } from './shared.js';
+import { $, api, escapeHtml } from './shared.js';
 
 const DEFAULT_PACE_MS = 1500;
 // Frames are downscaled to this before upload, so it must not be below the card
 // size the OCR needs: the collector number is ~1.4% of the card's width, so
 // throwing away pixels here throws away the cues.
 const MAX_FRAME_DIM = 1920;
-const LOG_MAX = 30; // session entries kept in the UI
+const STACK_MAX = 40; // session cards kept in the UI/stack
+const FINISHES = ['nonfoil', 'foil'];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const label = (c) => `${c.name} · ${c.set_name} #${c.collector_number}`;
+const shortLabel = (c) =>
+  `${c?.name ?? 'Card'} · ${String(c?.set_code ?? '').toUpperCase()} #${c?.collector_number ?? '?'}`;
 const stamp = () => new Date().toLocaleTimeString();
+
+const is404 = (e) => {
+  const m = String(e?.message || e);
+  return m.includes('404') || /not found/i.test(m);
+};
+
+/** USD price for a finish (foil falls back to the non-foil price, as before). */
+function priceOf(card, finish) {
+  const p = card?.prices || {};
+  return finish === 'foil' ? (p.usd_foil ?? p.usd ?? null) : (p.usd ?? null);
+}
 
 /**
  * Wire the camera UI up. `onChange` runs after every add/remove so the page can
@@ -29,33 +43,32 @@ export function createCamera({ onChange = () => {} } = {}) {
   const el = {
     toggle: $('#cam-toggle'),
     stopBtn: $('#cam-stop'),
-    foil: $('#camfoil'),
     condition: $('#camcondition'),
+    reread: $('#cam-reread'),
     video: $('#video'),
     placeholder: $('#cam-placeholder'),
     crop: $('#crop'),
     cropwrap: $('#cropwrap'),
     cues: $('#cues'),
     status: $('#cam-status'),
-    read: $('#cam-read'),
-    quality: $('#cam-quality'),
-    current: $('#cam-current'),
-    session: $('#cam-session'),
-    count: $('#cam-count'),
-    log: $('#cam-log'),
+    stack: $('#cam-stack'),
   };
-  if (!el.toggle) return null; // the markup is not on this page
+  if (!el.toggle || !el.stack) return null; // the markup is not on this page
 
   let stream = null;
   let running = false;
-  let token = 0; // bumped on start/pause so a stale loop stops
-  let handledKey = ''; // parsed.key of the card we already acted on
-  let current = null; // session item shown in "Just added", or { kind: 'unsure' }
-  const session = []; // live stack, newest first: one merged item per printing
+  let token = 0; // bumped on pause/release so a stale loop stops
+  let handledKey = ''; // parsed.key of the card currently acted on
+
+  // Session stack, newest first. One item per printing:
+  //   { key, card, condition, versions, at, busy,
+  //     rows: { nonfoil: { id, quantity } | null, foil: { id, quantity } | null } }
+  // `rows` mirrors the collection entries this session card owns.
+  const session = [];
 
   function setStatus(msg, kind = '') {
-    el.status.textContent = msg;
-    el.status.className = kind;
+    if (el.status.textContent !== msg) el.status.textContent = msg;
+    if (el.status.className !== kind) el.status.className = kind;
   }
 
   // ---- camera + scan loop ---------------------------------------------------
@@ -66,7 +79,7 @@ export function createCamera({ onChange = () => {} } = {}) {
     el.stopBtn.hidden = !stream;
     el.video.hidden = !stream;
     el.placeholder.hidden = !!stream;
-    if (!stream) {
+    if (!stream && el.cropwrap) {
       el.cropwrap.hidden = true;
       el.cues.hidden = true;
       el.crop.hidden = true;
@@ -112,8 +125,6 @@ export function createCamera({ onChange = () => {} } = {}) {
     return frameCanvas.toDataURL('image/jpeg', 0.85);
   }
 
-  const paceMs = () => DEFAULT_PACE_MS;
-
   /**
    * One tap starts everything: opens the camera (permission prompt the first
    * time) and enters the scan loop. Pressing it again while running pauses.
@@ -138,7 +149,7 @@ export function createCamera({ onChange = () => {} } = {}) {
         setStatus('⚠️ ' + e.message, 'warn');
       }
       // Absorb the rest of the pace, so frames never queue up behind a slow OCR.
-      await sleep(Math.max(150, paceMs() - (Date.now() - t0)));
+      await sleep(Math.max(150, DEFAULT_PACE_MS - (Date.now() - t0)));
     }
   }
 
@@ -160,17 +171,15 @@ export function createCamera({ onChange = () => {} } = {}) {
     if (!image) return;
     const r = await api('/api/detect', {
       method: 'POST',
-      // autoAdd stores the best match; ignoreCues tells the server which card we
-      // already acted on, so an unchanged frame resolves (and adds) nothing.
-      // foil: the manual toggle — every card scanned while it is on lands as
-      // foil (its own row, foil price). Nothing detects foil automatically.
+      // autoAdd stores the best guess; ignoreCues tells the backend which card
+      // cues we already acted on, so an unchanged frame resolves (and adds)
+      // nothing. Scans always add a non-foil copy — the session card below has
+      // a "Switch to foil" button and separate foil/nonfoil copy controls.
       body: JSON.stringify({
         image,
         autoAdd: true,
         ignoreCues: handledKey,
-        foil: el.foil.checked,
-        // The grade every card scanned while this is set lands as. Nothing
-        // detects condition any more than it detects foil.
+        foil: false,
         condition: el.condition?.value ?? 'NM',
       }),
     });
@@ -178,23 +187,14 @@ export function createCamera({ onChange = () => {} } = {}) {
     handleResult(r);
   }
 
-  // ---- what OCR saw ---------------------------------------------------------
+  // ---- what OCR saw (server-side crop preview only; hidden on device) -------
 
   function showFrame(r) {
-    const p = r.parsed || {};
-    const bits = [];
-    if (p.setCode) bits.push(`set ${p.setCode}`);
-    if (p.collectorNumber) bits.push(`no. ${p.collectorNumber}`);
-    if (p.nameCandidates?.[0]) bits.push(`name "${p.nameCandidates[0]}"`);
-    el.read.textContent = bits.length
-      ? `OCR read: ${bits.join(' · ')}${p.key ? ` → key ${p.key}` : ''}`
-      : 'OCR read nothing legible yet.';
-    showQuality(r.legibility);
-
     // The Android app's OCR reads the whole frame (no server-side card crop),
     // so its "crop" preview would just duplicate the live video: skip it there.
-    if (!r.croppedImage || globalThis.__HIDE_SCAN_PREVIEW) {
-      el.cropwrap.hidden = true; el.crop.hidden = true; el.cues.hidden = true; return;
+    if (!el.cropwrap || !r.croppedImage || globalThis.__HIDE_SCAN_PREVIEW) {
+      if (el.cropwrap) { el.cropwrap.hidden = true; el.crop.hidden = true; el.cues.hidden = true; }
+      return;
     }
     const same = el.crop.src === r.croppedImage;
     el.cropwrap.hidden = false;
@@ -202,25 +202,6 @@ export function createCamera({ onChange = () => {} } = {}) {
     el.crop.onload = () => paintCues(r);
     el.crop.src = r.croppedImage;
     if (same) paintCues(r); // identical frame: onload will not fire again
-  }
-
-  /**
-   * Is the card in this frame big enough for its footer to be readable at all?
-   * A miss on a too-small card is a framing problem, not a matching one, and
-   * "OCR read nothing legible" on its own gives the user nothing to act on.
-   * `legibility` is measured server-side (src/ocr.js): the printed collector
-   * number's height in source pixels, against the minimum that is readable.
-   */
-  function showQuality(l) {
-    if (!l || l.textPx == null) { el.quality.textContent = ''; el.quality.className = 'like-label'; return; }
-    if (l.ok) {
-      el.quality.textContent = `Card number ≈ ${l.textPx}px tall (readable at ${l.minTextPx}px+).`;
-      el.quality.className = 'like-label';
-    } else {
-      el.quality.textContent = `⚠️ The card is too small in frame — its number is only ~${l.textPx}px tall `
-        + `(needs ${l.minTextPx}px). Move the card closer to the camera.`;
-      el.quality.className = 'like-label warn';
-    }
   }
 
   /** The crop OCR saw, with the cue boxes detection used (name/set/number). */
@@ -254,402 +235,377 @@ export function createCamera({ onChange = () => {} } = {}) {
   }
 
   // ---- one frame -> collection ----------------------------------------------
+  // The rule is "add it if the backend stored a new card". Duplicates are
+  // refused server-side (store.hasPrinting): the same printing already in the
+  // collection leaves the UI and the collection untouched.
 
-  /**
-   * Decide what a frame means. The only memory kept is `handledKey`: the cues of
-   * the card we already acted on. That is deliberately the whole rule — "add it
-   * if it is a different card than the previous one".
-   * LIMITATION (v1): real duplicate detection is not implemented. A card placed
-   * again later (after leaving the camera) is added again; the DB then collapses
-   * re-adds of the *same printing*, but two different printings of one card can
-   * both end up in the collection.
-   */
   function handleResult(r) {
     const key = r.parsed?.key || '';
     if (!key) {
       // Nothing legible: empty tray, or a card not framed yet. Treat it as "the
       // previous card left", so re-placing even the same card is new.
       handledKey = '';
-      setStatus('Waiting for a card…');
+      if (running) setStatus('Waiting for a card…');
       return;
     }
     const a = r.autoAdded || {};
-    if (a.reason === 'same-card') {
-      // Same cues as the previous frame: no lookup, no add, keep the panel. If we
-      // just reported a removal for it, stay quiet rather than claiming the card
-      // is "still" there — the removal stands until the view changes.
-      if (current?.removed) return;
-      if (current?.card) setStatus(`Still the same card: ${label(current.card)}`);
+    if (a.reason === 'same-card' || r.unchanged) {
+      // Same cues as the previous frame: no lookup, no add, no UI or status
+      // change at all — the card keeps its "Added" / "Already in collection"
+      // message while it sits under the camera.
       return;
     }
-    handledKey = ''; // the cues changed -> a different card is in view now
-    if (a.added) {
-      // New cues each time — even for a printing already in the stack. But OCR
-      // flicker can re-resolve the *same* view twice in a row (before `unchanged`
-      // kicks in): only the very first frame of these exact cues adds a copy.
-      if (a.entry?.id && current?.id === a.entry.id && !current?.removed) {
-        handledKey = key;
-        setStatus(`Still the same card: ${label(a.candidate)}`);
-        return;
-      }
-      handledKey = key;
-      remember({ card: a.candidate, entry: a.entry, newCopy: a.newCopy, copies: 1, candidates: r.candidates });
-    } else if (a.reason === 'low-likelihood') {
+    if (a.reason === 'duplicate') {
       handledKey = key; // don't re-resolve these cues on every single frame
-      current = { kind: 'unsure', candidates: r.candidates || [], best: a.candidate, likelihood: a.likelihood, identified: r.identified || null };
-      render();
-      // Say what was actually read: the title names the card, and the choice left
-      // is which printing — a much more useful message than a percentage on a
-      // guess the user never made.
+      setStatus(`Already in your collection: ${shortLabel(a.candidate)}`);
+      return;
+    }
+    if (a.added && a.entry) {
+      handledKey = key;
+      const added = addSessionItem({ card: a.candidate, entry: a.entry, response: r });
+      if (added) setStatus(`✅ Added: ${shortLabel(a.candidate)}`);
+      return;
+    }
+    handledKey = key;
+    if (a.reason === 'low-likelihood') {
       const id = r.identified;
       setStatus(
-        id && id.printings > 1
-          ? `Read "${id.name}" (${pct(id.confidence)}), but ${id.printings} printings match and the small print is too blurry to choose — pick below.`
-          : `Not sure (${pct(a.likelihood)} likely) — pick the printing below, or move the card away and back.`,
+        id?.name
+          ? `Read "${id.name}" but not sure which version — tap Re-read.`
+          : 'Not sure about this card — tap Re-read, or move it away and back.',
         'warn'
       );
-    } else if (a.reason === 'no-match') {
-      handledKey = key;
-      setStatus('Could not read this card — press Re-read, or move it away and back.', 'warn');
+    } else if (a.reason === 'no-match' || !a.reason) {
+      setStatus('Could not read this card — move it closer or tap Re-read.', 'warn');
     } else {
       setStatus('⚠️ ' + (a.message || 'detection failed'), 'warn');
     }
   }
 
-  /**
-   * A card went into the collection: record it, show it, offer −1 / remove.
-   *
-   * The session is a live stack, newest first — but one merged item per
-   * printing: scanning a card already in the stack bumps it back to the top and
-   * grows its session count (the card stays "handled" via handledKey, so a
-   * stationary card never auto-increments — only a *new* scan of it does).
-   */
-  function remember({ card, entry, newCopy = true, copies = 1, candidates = [], manual = false }) {
-    const key = card?.scryfall_id;
-    const at = stamp();
-    const foil = !!entry?.foil; // what the server actually stored
-    const existing = key ? session.find((s) => !s.removed && s.card?.scryfall_id === key && !!s.foil === foil) : null;
-    if (existing && entry) {
-      // Another physical copy of a card already in the stack: merge, don't
-      // append. Fresh server-side quantity wins; top it back up.
-      existing.copies = entry.quantity ?? (existing.copies + copies);
-      existing.card = card;
-      existing.at = at;
-      existing.manual = existing.manual || manual;
-      if (candidates.length) existing.candidates = candidates;
-      session.splice(session.indexOf(existing), 1);
-      session.unshift(existing);
-      current = existing;
-    } else {
-      const item = {
-        id: entry?.id ?? null,
-        card,
-        copies: entry?.quantity ?? copies,
-        newCopy: !!newCopy,
-        removed: false,
-        manual,
-        foil,
-        at,
-        candidates,
-      };
-      session.unshift(item);
-      if (session.length > LOG_MAX) session.length = LOG_MAX;
-      current = item;
+  /** All printings of the recognized card, for the version dropdown. */
+  function versionsForResponse(r, card) {
+    const list = Array.isArray(r.versions) && r.versions.length
+      ? r.versions
+      : Array.isArray(r.candidates) ? r.candidates : [];
+    const out = [];
+    const seen = new Set();
+    for (const c of [card, ...list]) {
+      if (!c?.scryfall_id || seen.has(c.scryfall_id)) continue;
+      seen.add(c.scryfall_id);
+      out.push(c);
     }
-    render();
+    return out;
+  }
+
+  // ---- session stack --------------------------------------------------------
+
+  /** Record an entry response on the item's finish row. */
+  function setRow(item, entry) {
+    if (!entry?.id) return;
+    const finish = entry.foil ? 'foil' : 'nonfoil';
+    item.rows[finish] = { id: entry.id, quantity: entry.quantity ?? 1 };
+  }
+
+  function addSessionItem({ card, entry, response }) {
+    if (!card?.scryfall_id || !entry) return false;
+    // Defensive: the stack keeps one row per printing.
+    if (session.some((s) => s.key === card.scryfall_id)) return false;
+    const item = {
+      key: card.scryfall_id,
+      card,
+      condition: entry.condition ?? el.condition?.value ?? 'NM',
+      versions: versionsForResponse(response, card),
+      at: stamp(),
+      busy: false,
+      rows: { nonfoil: null, foil: null },
+    };
+    setRow(item, entry);
+    session.unshift(item);
+    if (session.length > STACK_MAX) session.length = STACK_MAX;
+    renderStack({ toTop: true });
     onChange();
-    const held = current.copies ?? 1;
-    setStatus(
-      `✅ Added: ${label(card)}${foil ? ' (foil)' : ''}${held > 1 ? ` (×${held} in collection)` : ''}`
-        + (card.likelihood != null ? ` (${pct(card.likelihood)} likely)` : ''),
-      'ok'
-    );
+    return true;
   }
 
-  // ---- rendering ------------------------------------------------------------
-
-  function render() {
-    renderCurrent();
-    renderLog();
+  function removeSessionItem(item) {
+    const i = session.indexOf(item);
+    if (i >= 0) session.splice(i, 1);
   }
 
-  function renderCurrent() {
-    el.current.innerHTML = '';
-    if (!current) return; // placeholder + status already say "waiting"
-    if (current.kind === 'unsure') { renderUnsure(current); return; }
-    el.current.appendChild(cardEl(current));
+  /** Re-render the stack, keeping the scroll position unless a card was added. */
+  function renderStack({ toTop = false } = {}) {
+    const top = toTop ? 0 : el.stack.scrollTop;
+    el.stack.innerHTML = '';
+    if (!session.length) {
+      const p = document.createElement('p');
+      p.className = 'scan-empty';
+      p.textContent = 'Scanned cards will appear here.';
+      el.stack.appendChild(p);
+    } else {
+      for (const item of session) el.stack.appendChild(itemEl(item));
+    }
+    el.stack.scrollTop = top;
   }
 
-  /** The card that was just added: details, copy count, −1 / +1 / remove. */
-  function cardEl(item) {
+  function versionLabel(v) {
+    const set = String(v.set_code ?? '').toUpperCase();
+    return `${set} #${v.collector_number ?? '?'} · ${v.set_name ?? ''}`.trim();
+  }
+
+  function selectVersions(item) {
+    const list = item.versions.some((v) => v.scryfall_id === item.key)
+      ? [...item.versions]
+      : [item.card, ...item.versions];
+    return list.sort((a, b) =>
+      String(a.set_name ?? '').localeCompare(String(b.set_name ?? ''))
+      || String(a.collector_number ?? '').localeCompare(String(b.collector_number ?? ''), undefined, { numeric: true }));
+  }
+
+  /** One session card: details, prices, finish counts, version picker, delete. */
+  function itemEl(item) {
     const c = item.card;
     const d = document.createElement('div');
-    d.className = 'candidate top';
-    const held = item.copies ?? 1;
-    const status = item.removed ? '✗ removed from your collection'
-      : item.manual ? '✅ added (you picked this printing)'
-      : '✅ added automatically';
-    const bits = [];
-    if (item.foil) bits.push('foil');
-    if (c.likelihood != null) bits.push(`${pct(c.likelihood)} likely`);
-    bits.push(held === 1 ? '1 in collection' : `${held} in collection`);
-    const price = item.foil ? (c.prices?.usd_foil ?? c.prices?.usd) : c.prices?.usd;
+    d.className = 'scan-item' + (item === session[0] ? ' top' : '');
+    d.dataset.key = item.key;
+
+    const finishRow = (finish) => {
+      const qty = item.rows[finish]?.quantity ?? 0;
+      const price = priceOf(c, finish);
+      const name = finish === 'foil' ? '✨ Foil' : 'Nonfoil';
+      return (
+        `<div class="finish-row${qty ? '' : ' zero'}" data-finish="${finish}">` +
+        `<span class="finish-name">${name}</span>` +
+        `<span class="finish-qty">` +
+        `<button type="button" class="step dec" data-finish="${finish}"${qty > 0 ? '' : ' disabled'} aria-label="Remove one ${finish} copy">−</button>` +
+        `<span class="qty" aria-label="${qty} ${finish} copies">${qty}</span>` +
+        `<button type="button" class="step addmore" data-finish="${finish}" aria-label="Add one ${finish} copy">+</button>` +
+        `</span>` +
+        `<span class="finish-price">USD ${escapeHtml(price ?? '—')}</span>` +
+        `</div>`
+      );
+    };
+
+    const options = selectVersions(item).map((v) =>
+      `<option value="${escapeHtml(v.scryfall_id)}"${v.scryfall_id === item.key ? ' selected' : ''}>` +
+      `${escapeHtml(versionLabel(v))}</option>`).join('');
+    const img = c.image_url
+      ? `<img class="thumb" src="${escapeHtml(c.image_url)}" alt="" loading="lazy" />` : '';
+    const switchLabel = item.rows.nonfoil ? 'Switch to foil' : 'Switch to nonfoil';
+    const canSwitch = !!(item.rows.nonfoil || item.rows.foil);
+
     d.innerHTML =
-      (c.image_url ? `<img class="thumb" src="${escapeHtml(c.image_url)}" alt="" />` : '') +
-      `<div><strong>${escapeHtml(c.name)}</strong><br/>` +
-      `${escapeHtml(c.set_name)} #${escapeHtml(c.collector_number)}<br/>` +
-      `USD ${escapeHtml(price ?? '—')}${c.prices?.eur ? ` · EUR ${escapeHtml(c.prices.eur)}` : ''}</div>` +
-      `<p><span class="badge${item.removed ? ' off' : ''}${item.foil ? ' foil' : ''}">${escapeHtml(status)}</span>` +
-      `<span class="like-label"> ${escapeHtml(bits.join(' · '))}</span></p>` +
-      `<p>${item.id && !item.removed
-        ? '<button class="dec">−1 copy</button> <button class="addmore">+1 copy</button> <button class="remove">Remove all</button> '
-        : ''}` +
-      `<button class="again">Re-read this card</button></p>`;
-    if (item.id && !item.removed) {
-      d.querySelector('.dec').addEventListener('click', () => adjustItem(item, -1));
-      d.querySelector('.addmore').addEventListener('click', () => adjustItem(item, 1));
-      d.querySelector('.remove').addEventListener('click', () => removeItem(item));
-    }
-    d.querySelector('.again').addEventListener('click', reread);
+      `<div class="scan-item-head">${img}` +
+      `<div class="scan-item-info"><strong>${escapeHtml(c.name)}</strong>` +
+      `<span class="cand-sub">${escapeHtml(c.set_name ?? '')} · #${escapeHtml(c.collector_number ?? '?')}</span>` +
+      `</div></div>` +
+      `<div class="scan-finishes">${finishRow('nonfoil')}${finishRow('foil')}</div>` +
+      `<div class="scan-item-actions">` +
+      `<select class="version-select" aria-label="Change card version">${options}</select>` +
+      `<div class="scan-item-buttons">` +
+      `<button type="button" class="switch-finish"${canSwitch ? '' : ' disabled'}>${switchLabel}</button>` +
+      `<button type="button" class="remove-btn">Delete</button>` +
+      `</div></div>`;
 
-    // Replacement: after a swap the camera stays quiet, because the cues in
-    // front of it did not change (that is exactly what `handledKey` remembers).
-    const alts = (item.candidates || []).filter((x) => x.scryfall_id !== c.scryfall_id);
-    if (alts.length && !item.removed) {
-      const det = document.createElement('details');
-      det.innerHTML = '<summary>Not this card? Pick a different printing</summary>';
-      const wrap = document.createElement('div');
-      for (const alt of alts.slice(0, 12)) {
-        wrap.appendChild(rowEl(alt, { actions: [{ label: 'Use this instead', cls: 'act', onClick: replaceWith }] }));
-      }
-      det.appendChild(wrap);
-      d.appendChild(det);
-    }
-    return d;
-  }
-
-  /**
-   * A card we could not pin to a printing. On a photo this is the normal case,
-   * not a failure: the title is readable and names the card, but the set code
-   * and collector number on the card's bottom edge are a few pixels tall and
-   * come back as noise, so there is nothing to say *which* printing it is.
-   * Report the two facts separately — the card we recognized, and the choice
-   * that is left — instead of one low percentage that reads as doubt about
-   * everything.
-   */
-  function renderUnsure(cur) {
-    const id = cur.identified;
-    let msg;
-    if (id && id.printings > 1) {
-      msg = `📖 Read the title as <strong>${escapeHtml(id.name)}</strong> `
-        + `(${pct(id.confidence)} confident) — but it has ${id.printings} printings, `
-        + 'and the small print at the bottom of the card is too blurry to say which. '
-        + 'Nothing was added; pick the printing:';
-    } else if (cur.best) {
-      msg = `🤔 Not sure about this one — best guess <strong>${escapeHtml(cur.best.name)}</strong> `
-        + `at only ${pct(cur.likelihood)} likely. Nothing was added. `
-        + 'Pick the right printing, or move the card away and back to retry:';
-    } else {
-      msg = '🤔 Nothing legible enough to identify this card. Pick it by name, '
-        + 'or move the card closer and try again:';
-    }
-    el.current.innerHTML = `<p>${msg}</p>`;
-    const wrap = document.createElement('div');
-    for (const c of (cur.candidates || []).slice(0, 8)) {
-      wrap.appendChild(rowEl(c, {
-        actions: [{ label: 'Add this one', cls: 'act', onClick: addPick }],
-        badge: c.scryfall_id === cur.best?.scryfall_id ? 'best guess' : null,
-      }));
-    }
-    if (!wrap.children.length) wrap.innerHTML = '<p><em>No candidates — the reading was too weak.</em></p>';
-    el.current.appendChild(wrap);
-    const again = document.createElement('p');
-    again.innerHTML = '<button class="again">Re-read this card</button>';
-    again.querySelector('.again').addEventListener('click', reread);
-    el.current.appendChild(again);
-  }
-
-  /** One row of a card list: details, an optional badge/note and buttons. */
-  function rowEl(card, { actions = [], badge = null, badgeCls = 'badge', note = '', cls = 'candidate', qty = null, foil = false } = {}) {
-    const d = document.createElement('div');
-    d.className = cls;
-    const price = foil ? (card.prices?.usd_foil ?? card.prices?.usd) : card.prices?.usd;
-    d.innerHTML =
-      (card.image_url ? `<img class="thumb" src="${escapeHtml(card.image_url)}" alt="" />` : '') +
-      `<div><strong>${escapeHtml(card.name)}</strong><br/>` +
-      `${escapeHtml(card.set_name)} #${escapeHtml(card.collector_number)}<br/>` +
-      `USD ${escapeHtml(price ?? '—')}${card.likelihood != null ? ` · ${pct(card.likelihood)} likely` : ''}` +
-      (qty != null && qty !== 1 ? ` · <strong>×${qty}</strong>` : '') + `</div>` +
-      ((badge || foil)
-        ? `<p>${foil ? '<span class="badge foil">✨ foil</span>' : ''}` +
-          (badge ? `<span class="${badgeCls}">${escapeHtml(badge)}</span>` : '') +
-          (note ? ` <span class="like-label">${escapeHtml(note)}</span>` : '') + '</p>'
-        : '') +
-      (actions.length
-        ? `<p>${actions.map((a, i) => `<button class="${a.cls || 'act'}" data-i="${i}">${escapeHtml(a.label)}</button>`).join(' ')}</p>`
-        : '');
-    actions.forEach((a, i) => {
-      const btn = d.querySelector(`button[data-i="${i}"]`);
-      if (btn && a.onClick) btn.addEventListener('click', () => a.onClick(card));
+    d.querySelectorAll('.step').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const finish = btn.dataset.finish;
+        if (btn.classList.contains('dec')) decrementCopy(item, finish);
+        else addCopy(item, finish);
+      });
+    });
+    d.querySelector('.switch-finish').addEventListener('click', () => switchFinish(item));
+    d.querySelector('.remove-btn').addEventListener('click', () => deleteItem(item));
+    d.querySelector('.version-select').addEventListener('change', (e) => {
+      const card = item.versions.find((v) => v.scryfall_id === e.target.value);
+      if (card && card.scryfall_id !== item.key) changeVersion(item, card);
+      else e.target.value = item.key;
     });
     return d;
   }
 
-  /** Session live stack, newest on top — one merged row per printing. */
-  function renderLog() {
-    el.log.innerHTML = '';
-    const live = session.filter((s) => !s.removed);
-    el.count.textContent = String(live.reduce((s, it) => s + (it.copies ?? 1), 0));
-    el.session.hidden = session.length === 0;
-    if (!session.length) { el.log.innerHTML = '<p><em>Nothing yet.</em></p>'; return; }
-    for (const item of session) {
-      const held = item.copies ?? 1;
-      el.log.appendChild(rowEl(item.card, {
-        cls: 'candidate' + (item.removed ? ' removed' : ''),
-        badge: item.removed ? '✗ removed' : held === 1 ? '✓ added' : `✓ added ×${held}`,
-        badgeCls: 'badge' + (item.removed ? ' off' : ''),
-        note: item.at,
-        qty: held,
-        foil: item.foil,
-        actions: item.id && !item.removed ? [
-          { label: '−1', cls: 'dec', onClick: () => adjustItem(item, -1) },
-          { label: '+1', cls: 'addmore', onClick: () => adjustItem(item, 1) },
-          { label: 'copies…', cls: 'act', onClick: () => setItemCopies(item) },
-          { label: 'Remove', cls: 'remove', onClick: () => removeItem(item) },
-        ] : [],
-      }));
+  // ---- item actions ---------------------------------------------------------
+
+  function copyStatus(item, finish) {
+    const qty = item.rows[finish]?.quantity ?? 0;
+    return `${item.card.name}: ${qty} ${finish} ${qty === 1 ? 'copy' : 'copies'}.`;
+  }
+
+  /** +1 copy of a finish; creates that finish's row on first use. */
+  async function addCopy(item, finish) {
+    if (item.busy) return;
+    item.busy = true;
+    try {
+      const row = item.rows[finish];
+      const res = row?.id
+        ? await api('/api/collection/' + row.id, { method: 'PATCH', body: JSON.stringify({ copies: 1 }) })
+        : await api('/api/collection', {
+          method: 'POST',
+          body: JSON.stringify({ ...item.card, foil: finish === 'foil', condition: item.condition, copies: 1 }),
+        });
+      if (!res?.entry) throw new Error('could not add a copy');
+      setRow(item, res.entry);
+      renderStack();
+      onChange();
+      setStatus(copyStatus(item, finish));
+    } catch (e) {
+      setStatus('⚠️ Add failed: ' + (e?.message || e), 'warn');
+    } finally {
+      item.busy = false;
     }
   }
 
-  // ---- actions --------------------------------------------------------------
-
-  /**
-   * ±1 copy of a session item. −1 on the last copy removes the row (the same as
-   * `removeItem`, but through the decrement endpoint so a 3-copy row drops to 2
-   * instead of vanishing).
-   */
-  async function adjustItem(item, delta) {
-    if (!item.id || item.removed) return;
+  /** −1 copy of a finish; the last copy removes the row (and an empty card). */
+  async function decrementCopy(item, finish) {
+    const row = item.rows[finish];
+    if (item.busy || !row?.id) return;
+    item.busy = true;
     try {
-      const res = delta > 0
-        ? await api('/api/collection/' + item.id, { method: 'PATCH', body: JSON.stringify({ copies: 1 }) })
-        : await api('/api/collection/' + item.id + '/decrement', { method: 'POST', body: JSON.stringify({ n: 1 }) });
-      // Both endpoints answer { entry } — null when the row was deleted (−1 on
-      // the last copy). A 404 means the row is already gone (removed in another
-      // tab): forget it.
-      if (!res?.entry) {
-        item.removed = true;
-        render();
+      try {
+        const res = await api('/api/collection/' + row.id + '/decrement', {
+          method: 'POST', body: JSON.stringify({ n: 1 }),
+        });
+        if (!res?.entry) item.rows[finish] = null;
+        else setRow(item, res.entry);
+      } catch (e) {
+        if (!is404(e)) throw e;
+        item.rows[finish] = null; // already gone
+      }
+      if (!item.rows.nonfoil && !item.rows.foil) {
+        removeSessionItem(item);
+        renderStack();
         onChange();
-        setStatus(`Removed ${label(item.card)} from your collection.`);
+        setStatus(`Removed ${shortLabel(item.card)} from your collection.`);
         return;
       }
-      item.copies = res.entry.quantity ?? item.copies;
-      render();
+      renderStack();
       onChange();
-      setStatus(`${label(item.card)}: ${item.copies === 1 ? '1 copy' : `${item.copies} copies`} in collection.`);
+      setStatus(copyStatus(item, finish));
     } catch (e) {
-      // A 404 here means the row is already gone (removed in another tab):
-      // forget the item, do not retry it.
-      if (String(e.message).includes('404')) { item.removed = true; render(); onChange(); }
-      setStatus('⚠️ Update failed: ' + e.message, 'warn');
-    }
-  }
-
-  /** Set the exact copy count of a session item (prompt; 0 removes it). */
-  async function setItemCopies(item) {
-    if (!item.id || item.removed) return;
-    const raw = prompt(`How many copies of ${label(item.card)}?`, String(item.copies ?? 1));
-    if (raw == null) return; // cancelled
-    try {
-      const res = await api('/api/collection/' + item.id, {
-        method: 'PUT', body: JSON.stringify({ quantity: Math.floor(Number(raw)) }),
-      });
-      if (res.removed || !res.entry) {
-        item.removed = true;
-        render();
-        onChange();
-        setStatus(`Removed ${label(item.card)} from your collection.`);
-        return;
-      }
-      item.copies = res.entry.quantity ?? item.copies;
-      render();
-      onChange();
-      setStatus(`${label(item.card)}: ${item.copies === 1 ? '1 copy' : `${item.copies} copies`} in collection.`);
-    } catch (e) {
-      setStatus('⚠️ Update failed: ' + e.message, 'warn');
+      setStatus('⚠️ Update failed: ' + (e?.message || e), 'warn');
+    } finally {
+      item.busy = false;
     }
   }
 
   /**
-   * Undo an add. The card may still be under the camera, so its cues stay
-   * "handled" — otherwise the very next frame would add it straight back. That
-   * is released as soon as the view changes (empty frame or different cues).
+   * Convert the non-foil copies to foil (merging with any foil copies already
+   * on the card), or the foil copies back to non-foil when there are no
+   * non-foil copies left.
    */
-  async function removeItem(item) {
-    if (!item.id || item.removed) return;
+  async function switchFinish(item) {
+    const from = item.rows.nonfoil ? 'nonfoil' : item.rows.foil ? 'foil' : null;
+    if (item.busy || !from) return;
+    const target = from === 'nonfoil' ? 'foil' : 'nonfoil';
+    const row = item.rows[from];
+    item.busy = true;
     try {
-      await api('/api/collection/' + item.id, { method: 'DELETE' });
-      item.removed = true;
-      render();
+      let entry = null;
+      try {
+        const res = await api('/api/collection/' + row.id + '/foil', {
+          method: 'POST', body: JSON.stringify({ foil: target === 'foil' }),
+        });
+        entry = res?.entry ?? null;
+      } catch (e) {
+        if (!is404(e)) throw e;
+      }
+      item.rows[from] = null;
+      if (entry) {
+        setRow(item, entry);
+      } else if (!item.rows.nonfoil && !item.rows.foil) {
+        removeSessionItem(item);
+        renderStack();
+        onChange();
+        setStatus(`Removed ${shortLabel(item.card)} from your collection.`);
+        return;
+      }
+      renderStack();
       onChange();
-      setStatus(`Removed ${label(item.card)} from your collection.`);
+      setStatus(`${item.card.name}: switched to ${target}.`);
     } catch (e) {
-      // 404: the row is gone or belongs to someone else — either way, there is
-      // nothing left here to manage.
-      if (String(e.message).includes('404')) { item.removed = true; render(); onChange(); }
-      setStatus('⚠️ Remove failed: ' + e.message, 'warn');
+      setStatus('⚠️ Switch failed: ' + (e?.message || e), 'warn');
+    } finally {
+      item.busy = false;
     }
   }
 
-  /** Manual pick for a card the detector was not sure about. */
-  async function addPick(card) {
-    const candidates = current?.candidates || [];
+  /** Delete every finish of this session card from the collection. */
+  async function deleteItem(item) {
+    if (item.busy) return;
+    item.busy = true;
+    let changed = false;
     try {
-      const res = await api('/api/collection', {
-        method: 'POST', body: JSON.stringify({ ...card, foil: el.foil.checked }),
-      });
-      remember({ card, entry: res.entry, newCopy: res.newCopy, copies: 1, candidates, manual: true });
-    } catch (e) {
-      setStatus('⚠️ Add failed: ' + e.message, 'warn');
-    }
-  }
-
-  /** Swap the guess for the printing the user picked (add pick, drop guess). */
-  async function replaceWith(card) {
-    const item = current;
-    const prev = item?.id ?? null;
-    try {
-      const res = await api('/api/collection', {
-        method: 'POST', body: JSON.stringify({ ...card, foil: el.foil.checked }),
-      });
-      if (prev) {
+      for (const finish of FINISHES) {
+        const row = item.rows[finish];
+        if (!row?.id) continue;
         try {
-          await api('/api/collection/' + prev, { method: 'DELETE' });
+          await api('/api/collection/' + row.id, { method: 'DELETE' });
         } catch (e) {
-          // The old printing may already be gone (or belong to a different
-          // identity): the swap still succeeded, so say that, not "fail".
-          if (!String(e.message).includes('404')) throw e;
+          if (!is404(e)) throw e;
+        }
+        item.rows[finish] = null;
+        changed = true;
+      }
+      removeSessionItem(item);
+      renderStack();
+      onChange();
+      setStatus(`Removed ${shortLabel(item.card)} from your collection.`);
+    } catch (e) {
+      if (changed) { renderStack(); onChange(); }
+      setStatus('⚠️ Delete failed: ' + (e?.message || e), 'warn');
+    } finally {
+      item.busy = false;
+    }
+  }
+
+  /**
+   * Swap this session card to another printing of the same card: create/merge
+   * rows for the new printing, then drop the old ones. If the stack already
+   * holds the target printing, merge into that card instead of duplicating it.
+   */
+  async function changeVersion(item, newCard) {
+    if (item.busy || !newCard || newCard.scryfall_id === item.key) return;
+    item.busy = true;
+    const oldRows = { ...item.rows };
+    try {
+      const newRows = { nonfoil: null, foil: null };
+      // Add the new printing first: a failure here leaves the old row intact.
+      for (const finish of FINISHES) {
+        const row = oldRows[finish];
+        if (!row?.id || !row.quantity) continue;
+        const res = await api('/api/collection', {
+          method: 'POST',
+          body: JSON.stringify({ ...newCard, foil: finish === 'foil', condition: item.condition, copies: row.quantity }),
+        });
+        if (!res?.entry) throw new Error('could not add the new version');
+        newRows[finish] = { id: res.entry.id, quantity: res.entry.quantity };
+      }
+      // ...then remove the printing that was replaced.
+      for (const finish of FINISHES) {
+        const row = oldRows[finish];
+        if (!row?.id) continue;
+        try {
+          await api('/api/collection/' + row.id, { method: 'DELETE' });
+        } catch (e) {
+          if (!is404(e)) throw e;
         }
       }
-      if (item) {
-        item.id = res.entry?.id ?? null;
-        item.card = card;
-        item.copies = res.entry?.quantity ?? 1;
-        item.newCopy = res.newCopy ?? true;
-        item.manual = true;
-        item.foil = !!res.entry?.foil;
-        item.removed = false;
-        // A swap changes the printing in place — re-key the stack entry so a
-        // later re-scan of the old printing doesn't merge into this row.
-        const ix = session.indexOf(item);
-        if (ix > 0) { session.splice(ix, 1); session.unshift(item); }
+      item.card = newCard;
+      item.key = newCard.scryfall_id;
+      item.rows = newRows;
+      const other = session.find((s) => s !== item && s.key === newCard.scryfall_id);
+      if (other) {
+        for (const finish of FINISHES) {
+          if (newRows[finish]) other.rows[finish] = { ...newRows[finish] };
+        }
+        removeSessionItem(item);
       }
-      render();
+      renderStack();
       onChange();
-      setStatus(`Using ${label(card)} instead.`);
+      setStatus(`Changed to ${shortLabel(newCard)}.`);
     } catch (e) {
-      setStatus('⚠️ Replace failed: ' + e.message, 'warn');
+      setStatus('⚠️ Change failed: ' + (e?.message || e), 'warn');
+    } finally {
+      item.busy = false;
     }
   }
 
@@ -661,7 +617,7 @@ export function createCamera({ onChange = () => {} } = {}) {
 
   /**
    * Stop scanning and release the camera (and its recording indicator).
-   * The session log stays so the cards added this session remain visible.
+   * The session stack stays, so the cards added this session remain visible.
    */
   function release() {
     running = false;
@@ -670,9 +626,11 @@ export function createCamera({ onChange = () => {} } = {}) {
     stream = null;
     el.video.srcObject = null;
     handledKey = '';
-    el.cropwrap.hidden = true;
-    el.cues.hidden = true;
-    el.crop.hidden = true;
+    if (el.cropwrap) {
+      el.cropwrap.hidden = true;
+      el.cues.hidden = true;
+      el.crop.hidden = true;
+    }
     updateControls();
     setStatus('Camera is off.');
   }
@@ -681,9 +639,10 @@ export function createCamera({ onChange = () => {} } = {}) {
 
   el.toggle.addEventListener('click', toggle);
   el.stopBtn.addEventListener('click', release);
+  el.reread?.addEventListener('click', reread);
   window.addEventListener('beforeunload', release);
   updateControls();
-  render();
+  renderStack();
 
   return { start, stop: pause, release };
 }

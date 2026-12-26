@@ -1,4 +1,18 @@
+import groovy.json.JsonSlurper
+
 apply plugin: 'com.android.application'
+
+// package.json is the single source of truth for the app version: the APK
+// filename in CI and the in-app version badge come from it, and Android's
+// versionName/versionCode are derived from it here (MAJOR.MINOR.PATCH ->
+// versionCode MAJOR*10000 + MINOR*100 + PATCH, so 0.1.0 -> 100, 0.1.1 -> 101).
+def appPackage = new JsonSlurper().parse(rootProject.file('../package.json'))
+def appVersion = appPackage.version.toString()
+def appVersionMatch = (appVersion =~ /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/)
+if (!appVersionMatch.matches()) {
+    throw new GradleException("package.json version must be MAJOR.MINOR.PATCH (got '${appVersion}')")
+}
+def appVersionCode = (appVersionMatch.group(1) as int) * 10000 + (appVersionMatch.group(2) as int) * 100 + (appVersionMatch.group(3) as int)
 
 android {
     namespace "com.florianfrick.mtgmanager"
@@ -7,8 +21,8 @@ android {
         applicationId "com.florianfrick.mtgmanager"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "0.1.0"
+        versionCode appVersionCode
+        versionName appVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

@@ -299,6 +299,11 @@ export function setEntryCondition(id, condition) {
   return moveEntryTo(id, { condition: code });
 }
 
+/** Is any copy of this printing (any finish or grade) already in the collection? */
+export function hasPrinting(scryfallId) {
+  return state.collection.some((r) => r.scryfall_id === scryfallId);
+}
+
 export function entryExists(id) {
   return !!findRow(id);
 }
