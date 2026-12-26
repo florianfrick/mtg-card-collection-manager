@@ -1,6 +1,6 @@
 {
   "name": "mtg-collection-manager",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "MTG card-collection tracker: scan a card -> identify the exact Scryfall printing -> add to collection with price. Android app + local web app.",
   "type": "module",
   "private": true,
